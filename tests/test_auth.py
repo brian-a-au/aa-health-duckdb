@@ -426,3 +426,27 @@ def test_the_text_from_adobe_holds_no_secret_and_only_the_masked_client_id():
     text = e.value.adobe_text
     assert text.startswith("The client clie****6789 sent ****. xxx") and len(text) == 200
     assert creds.secret not in text and creds.client_id not in text
+
+
+@pytest.mark.parametrize("status", [400, 503])
+def test_the_error_of_the_sign_in_answer_holds_no_secret_and_only_the_masked_client_id(
+    status, waits
+):
+    # A proxy may send the request back in the error field of its answer.
+    creds = Credentials("ORG1@AdobeOrg", "client-abc-0123456789", "secret-xyz", FULL_SCOPES)
+    body = {"error": f"rejected {creds.secret} {creds.client_id} " + "x" * 300}
+    with pytest.raises(SignInError) as e:
+        get_token(Session((status, body)), creds)
+    text = str(e.value)
+    assert f"HTTP {status}, error rejected **** clie****6789 xxx" in text
+    assert creds.secret not in text and creds.client_id not in text
+    assert len(text) < 500
+
+
+def test_a_lasting_server_error_of_the_sign_in_is_unreachable_and_keeps_its_own_message(waits):
+    body = {"error": "server_error", "error_description": "Service temporarily unavailable"}
+    with pytest.raises(SignInError) as e:
+        get_token(Session((503, body)), CREDS)
+    assert e.value.code == "unreachable" and e.value.step == "sign_in"
+    assert e.value.adobe_text == ""
+    assert "This is a problem at Adobe, not with the credential" in str(e.value)

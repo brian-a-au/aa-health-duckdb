@@ -153,7 +153,7 @@ def _missing_scopes(scopes: str) -> list[str]:
 
 
 def _adobe_text(description: str, creds: Credentials) -> str:
-    """The error description of an answer, safe to show: no secret, the client ID only as
+    """The error or the error description of an answer, safe to show: no secret, the client ID only as
     mask_client_id() shows it, no character that changes the terminal, and no longer than
     ADOBE_TEXT_LIMIT."""
     text = description
@@ -257,20 +257,22 @@ def get_token(session: Any, creds: Credentials, wait: Wait | None = None) -> str
         raise SignInError(WRONG_CLIENT_ID, "bad_client_id")
     if error == "invalid_scope":
         raise SignInError(SCOPE_REJECTED, "scopes_rejected")
-    # The error code comes from the answer, which may not be from Adobe, e.g., from a proxy.
-    code = f", error {inert(error)}" if error else ""
-    adobe_text = _adobe_text(desc, creds)
+    # The error code comes from the answer, which may not be from Adobe, e.g., from a proxy
+    # that sends the request back. So it gets the same care as the error description.
+    code = f", error {_adobe_text(error, creds)}" if error else ""
     if _is_temporary(resp.status_code):
+        # An outage is not a failure of the credential, so it has the code of the discovery
+        # call for the same case, and the message of the tool stays in the JSON of ahd check.
         raise SignInUnavailable(
             f"Sign-in failed: Adobe's sign-in service answered HTTP {resp.status_code}{code} "
             f"{SIGN_IN_TRIES} times. This is a problem at Adobe, not with the credential. Wait a "
             "little and try again.",
-            adobe_text=adobe_text,
+            "unreachable",
         )
     raise SignInError(
         f"Sign-in failed: Adobe answered HTTP {resp.status_code}{code}. Check the credential in "
         "the Adobe Developer Console, then try again.",
-        adobe_text=adobe_text,
+        adobe_text=_adobe_text(desc, creds),
     )
 
 
