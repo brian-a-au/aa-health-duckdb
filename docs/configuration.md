@@ -83,7 +83,7 @@ Until then, the tool keeps its order. When the new order would give another resu
 | `partial_source_skipped` | Some of the plain variables are set, or the `.env` file holds some of the four names. The tool does not read them. From 0.2.0, it stops. | Set all four, or none. |
 | `dotenv_and_config_differ` | The `.env` file and `./config.json` hold different credentials. The tool uses `config.json`. From 0.2.0, it uses the `.env` file. | Keep one of the two files. |
 
-A notice never changes the result or the exit code of a command, and it never goes to stdout.
+A notice never changes the result or the exit code of a command. A command that signs in prints it on stderr and never on stdout. Only `ahd config` prints the notices and the warning on stdout, as part of its report.
 
 On macOS and Linux, the tool also prints one line that starts with "Warning (file_readable_by_others)" when other users of the computer can read a profile, a config file or a `.env` file that it read. Make the file private, e.g., with `chmod 600 config.json`. When the file is a link, the tool checks the file that the link points to. The tool does not check this on Windows.
 

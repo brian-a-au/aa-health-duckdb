@@ -101,7 +101,7 @@ Without `--rsid`, it prints the login company and how many report suites the cre
 With `--format json`, the command prints one JSON object. It holds two results, because one can work while the other fails:
 
 - `sign_in` is the request for a token to Adobe's sign-in service.
-- `product_access` is the one call to Analytics that finds the login company.
+- `product_access` is the one call to Analytics that finds the login company, and the checks that the command makes after it, e.g., the count of the report suites.
 
 Each result has `ok`, `code` and `message`. `ok` is `null` when the step did not run, e.g., `product_access` after a failed sign-in. `code` names the failure:
 
@@ -112,10 +112,10 @@ Each result has `ok`, `code` and `message`. `ok` is `null` when the step did not
 | `scopes_rejected` | `sign_in` | Adobe rejected the scopes. |
 | `wrong_org` | `sign_in` | The org ID does not belong to the credential. |
 | `sign_in_failed` | `sign_in` | The sign-in failed for another reason. The message holds Adobe's own text, cut to 200 characters. |
-| `no_product_access` | `product_access` | The sign-in worked, and the credential sees no Analytics company. |
-| `unreachable` | either | The tool could not reach Adobe, or the answer did not come from Adobe. |
+| `no_product_access` | `product_access` | The sign-in worked, and the credential sees too little, e.g., no Analytics company or no report suites. With `--rsid`, this also covers a suite without custom components and a suite where the credential may not use anomaly detection. |
+| `unreachable` | either | The tool could not reach Adobe, the answer did not come from Adobe, or Adobe answered with an error, e.g., HTTP 503. For `product_access`, it also means that a later check could not run. |
 
-`ok` at the top is true when both results are. `source` names where the credential came from. `details` holds the lines that the text format prints after the sign-in, e.g., "Report suites visible: 12". The exit code is the same as for the text format. The JSON never holds the secret or the client ID. When the tool finds no credential, it prints the error on stderr and no JSON. Use [`ahd config`](#config) for that case.
+`ok` at the top is true only when the exit code is 0. When a check after the sign-in fails, `product_access` has `ok` false, and its `message` is the last line of `details`, which says what is wrong. `source` names where the credential came from. `details` holds the lines that the text format prints after the sign-in, e.g., "Report suites visible: 12". The exit code is the same as for the text format. The JSON never holds the secret or the client ID. When the tool finds no credential, it prints the error on stderr and no JSON. Use [`ahd config`](#config) for that case.
 
 ```json
 {
