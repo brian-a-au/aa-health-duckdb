@@ -395,14 +395,21 @@ class _Finder:
     def profile(self, name: str, kind: str) -> None:
         self.look.profile = name
         path = profile_dir(name) / "config.json"
+        missing_profile = ConfigError(
+            f"Profile {name!r} was not found. Expected the file {path}. "
+            "Create it with aa_auto_sdr --profile-add, or check the name.",
+            "profile_not_found",
+        )
         if not path.exists():
-            raise ConfigError(
-                f"Profile {name!r} was not found. Expected the file {path}. "
-                "Create it with aa_auto_sdr --profile-add, or check the name.",
-                "profile_not_found",
-            )
+            raise missing_profile
         label = f"Profile {name!r}"
-        data = read_config_object(path, label)
+        try:
+            data = read_config_object(path, label)
+        except ConfigError:
+            if not path.exists():
+                # The file went away after the check above.
+                raise missing_profile from None
+            raise
         _note_unknown_keys(data, label)
         values = {k: _text(data.get(k)) for k in _KEYS}
         self.look.found = values
@@ -489,7 +496,8 @@ class _Finder:
                     Path(path).absolute(),
                     not missing and any(own[k] and not self.ahd[k] for k in _KEYS),
                     "partial" if missing else None,
-                    missing,
+                    # The fields that the file itself lacks, not those of the two together.
+                    _missing(own) if missing else (),
                 )
             )
         self._add(entries + self._plain_source())
@@ -594,6 +602,11 @@ def load_credentials(
         raise look.error
     assert look.credentials is not None
     return look.credentials
+
+
+def load_profile(name: str) -> Credentials:
+    """The credential of a profile. Kept for a program that imports it."""
+    return load_credentials(None, name)
 
 
 def check_report(look: Lookup, tool: str, version: str) -> dict[str, Any]:

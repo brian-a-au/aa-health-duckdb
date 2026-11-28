@@ -616,3 +616,65 @@ def test_check_as_json_keeps_the_notices_out_of_the_json(monkeypatch, capsys):
         "Warning (file_readable_by_others)",
         "Notice (plain_variables_not_used)",
     ]
+
+
+def test_check_as_json_names_an_outage_of_the_sign_in_service_as_unreachable(monkeypatch, capsys):
+    from ahd.api import auth
+
+    _file("config.json", A)
+    monkeypatch.setattr(auth, "_sleep", lambda seconds: None)
+
+    class Answer:
+        status_code = 503
+        headers = None
+
+        def json(self):
+            return {"error": "server_error", "error_description": "Service temporarily unavailable"}
+
+    class Session:
+        def post(self, url, data=None, timeout=None):
+            return Answer()
+
+    def factory(creds):
+        auth.sign_in(Session(), creds)
+
+    code, report, _err = _check(capsys, factory)
+    assert code == 1 and report["ok"] is False
+    assert report["sign_in"]["code"] == "unreachable"
+    assert "HTTP 503" in report["sign_in"]["message"]
+    assert "This is a problem at Adobe, not with the credential" in report["sign_in"]["message"]
+    assert report["product_access"] == {"ok": None, "code": None, "message": None}
+
+
+def test_a_partial_file_with_some_variables_lists_what_the_file_itself_lacks(monkeypatch, capsys):
+    _file("config.json", {"org_id": A["org_id"]})
+    _set(monkeypatch, A, "AHD_", leave_out=("org_id", "scopes"))
+    look = find(None)
+    by_kind = {s.kind: s for s in look.sources}
+    assert by_kind["default_config"].skipped == "partial"
+    assert by_kind["default_config"].missing == ("client_id", "secret", "scopes")
+    assert by_kind["environment"].missing == ("org_id", "scopes")
+    assert look.error is not None and look.error.missing == ("scopes",)
+    assert main(["config"]) == 1
+    out = capsys.readouterr().out
+    assert "it lacks client_id, secret, scopes. It holds org_id." in out
+
+
+def test_a_profile_file_that_goes_away_before_it_is_read_is_not_found(monkeypatch):
+    path = _file(str(profile_dir("prod") / "config.json"), A)
+    read = config.read_config_object
+
+    def gone(file, label):
+        path.unlink()
+        return read(file, label)
+
+    monkeypatch.setattr(config, "read_config_object", gone)
+    look = find(None, "prod")
+    assert look.error is not None and look.error.code == "profile_not_found"
+    assert "Profile 'prod' was not found" in str(look.error)
+
+
+def test_load_profile_still_gives_the_credential_of_a_profile():
+    _file(str(profile_dir("prod") / "config.json"), A)
+    creds = config.load_profile("prod")
+    assert _values(creds) == A and creds.source == "profile prod"
