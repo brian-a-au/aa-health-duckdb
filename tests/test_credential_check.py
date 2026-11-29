@@ -11,7 +11,15 @@ import requests
 from fakes import ApiError, FakeClient, fake_for
 
 from ahd import config
-from ahd.api.auth import AFTER_TOKEN, WRONG_SECRET, SignInError, failed_step
+from ahd.api.auth import (
+    AFTER_TOKEN,
+    NOT_FROM_ADOBE,
+    WRONG_SECRET,
+    SignInError,
+    SignInUnavailable,
+    failed_step,
+)
+from ahd.api.client import SIGN_IN_AGAIN, AdobeClient
 from ahd.cli import ACCESS_FIX, main
 from ahd.config import (
     NO_CREDENTIAL,
@@ -421,6 +429,46 @@ def test_config_reports_no_credential_as_a_problem(capsys):
     ]
 
 
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        (None, "was not found"),
+        ('{"org_id": ', "is not valid UTF-8 JSON"),
+        ("[]", "must hold one JSON object, not a list"),
+    ],
+    ids=["missing", "not_json", "not_an_object"],
+)
+@pytest.mark.parametrize("where", ["option", "default", "profile"])
+def test_config_reports_a_file_that_cannot_be_used_as_file_unreadable(
+    monkeypatch, capsys, text, problem, where
+):
+    """The lookup stops at the file and does not use the variables of a lower source."""
+    if where != "option" and text is None:
+        pytest.skip("Only --config names a file that must exist.")
+    path = {
+        "option": Path("given.json"),
+        "default": Path("config.json"),
+        "profile": profile_dir("prod") / "config.json",
+    }[where]
+    if text is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    _set(monkeypatch, B)
+    options = {"option": ["--config", str(path)], "default": [], "profile": ["--profile", "prod"]}
+    code = main(["config", "--format", "json", *options[where]])
+    report = json.loads(capsys.readouterr().out)
+    assert code == 1 and report["ok"] is False
+    [entry] = report["problems"]
+    assert entry["code"] == "file_unreadable"
+    assert str(path) in entry["message"] and problem in entry["message"]
+    assert report["credential"]["org_id"] is None
+    code = main(["config", *options[where]])
+    out = capsys.readouterr().out
+    assert code == 1 and "Problem (file_unreadable): " in out
+    assert main(["suites", *options[where]], client_factory=lambda creds: _suites("one")) == 1
+    assert capsys.readouterr().err.startswith("Error: ")
+
+
 def test_config_shows_what_a_partial_file_holds(capsys):
     _file("config.json", {k: v for k, v in A.items() if k != "secret"})
     code = main(["config", "--format", "json"])
@@ -587,7 +635,9 @@ def test_check_as_json_names_an_answer_of_a_later_check_by_its_status(capsys, er
     assert access["ok"] is False and access["code"] == code
     assert access["message"].startswith(f"Adobe API error {error.status}")
     if code == "no_product_access":
+        # The fix of rule L2.6 of the credentials standard for Analytics.
         assert access["message"].endswith(ACCESS_FIX)
+        assert "technical account to an Adobe Analytics product profile" in access["message"]
 
 
 def test_check_as_json_names_a_network_error_of_a_later_check_as_unreachable(capsys):
@@ -637,6 +687,111 @@ def test_check_as_json_names_an_anomaly_test_without_an_answer_as_unreachable(ca
         "ok": False,
         "code": "unreachable",
         "message": "Not every check could be run. Wait a little and run this check again.",
+    }
+
+
+class _Unauthorized:
+    """Analytics answers HTTP 401 to every request, so the client signs in again."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def request(self, method, url, **kwargs):
+        self.calls += 1
+        return _Answer(401, {"error_code": "401013", "message": "Oauth token is not valid"})
+
+
+def _signs_in_again(failure):
+    """A factory whose client gets HTTP 401 from Analytics, and whose new sign-in fails."""
+
+    def relogin():
+        raise failure
+
+    def factory(creds):
+        return AdobeClient._from_parts(
+            _Unauthorized(), {"Authorization": "Bearer stub"}, "co1", relogin, sleep=lambda s: None
+        )
+
+    return factory
+
+
+def test_check_as_json_cuts_the_text_of_analytics_to_200_characters(capsys):
+    """The tool's own words around the text of Analytics do not count toward the limit."""
+    _file("config.json", A)
+    said = "x" * 150 + " stub-token " + A["client_id"] + " " + "y" * 300
+
+    class Session:
+        def request(self, method, url, **kwargs):
+            return _Answer(400, {"errorCode": "bad_request", "errorDescription": said})
+
+    def factory(creds):
+        header = {"Authorization": "Bearer stub-token", "x-api-key": A["client_id"]}
+        return AdobeClient._from_parts(Session(), header, "co1", dict, sleep=lambda s: None)
+
+    _code, report, _err = _check(capsys, factory)
+    access = report["product_access"]
+    adobe = "x" * 150 + " **** aaaa****4444 " + "y" * 31
+    assert len(adobe) == 200
+    assert access == {
+        "ok": False,
+        "code": "product_check_failed",
+        "message": f"Adobe API error 400 [bad_request]: {adobe}",
+    }
+
+
+@pytest.mark.parametrize(
+    ("failure", "code", "reason"),
+    [
+        (SignInError(WRONG_SECRET, "bad_secret"), "product_check_failed", WRONG_SECRET),
+        (
+            SignInUnavailable("Sign-in failed: Adobe's sign-in service answered HTTP 503 3 times."),
+            "product_check_failed",
+            "Sign-in failed: Adobe's sign-in service answered HTTP 503 3 times.",
+        ),
+        (SignInError(NOT_FROM_ADOBE, "unreachable"), "unreachable", NOT_FROM_ADOBE),
+        (
+            requests.ConnectionError("https://example.invalid/x"),
+            "unreachable",
+            "The request failed with a network error (ConnectionError).",
+        ),
+    ],
+    ids=["bad_secret", "outage", "not_from_adobe", "no_answer"],
+)
+@pytest.mark.parametrize("rsid", [False, True], ids=["suites", "suite"])
+def test_check_as_json_names_a_failed_second_sign_in_in_the_product_step(
+    capsys, failure, code, reason, rsid
+):
+    """The first sign-in worked, so a failed second one does not show missing access. It is
+    unreachable only when the sign-in step would say so for the same answer."""
+    _file("config.json", A)
+    options = ["--rsid", "rs1"] if rsid else []
+    exit_code, report, _err = _check(capsys, _signs_in_again(failure), *options)
+    assert exit_code == 1 and report["ok"] is False
+    assert report["sign_in"] == {"ok": True, "code": None, "message": None}
+    assert report["product_access"] == {
+        "ok": False,
+        "code": code,
+        "message": f"The tool could not sign in again during the checks. {reason}",
+    }
+
+
+def test_check_as_json_names_a_second_sign_in_that_fails_in_the_anomaly_test(capsys):
+    """An outage of the sign-in service in the anomaly test leaves that test untested."""
+    _file("config.json", A)
+    failure = SignInUnavailable("Sign-in failed: Adobe's sign-in service answered HTTP 503.")
+    failure.add_note(SIGN_IN_AGAIN)
+
+    def probe(body):
+        raise failure
+
+    code, report, _err = _check(capsys, lambda creds: _suite_with_one_event(probe), "--rsid", "rs1")
+    assert code == 2 and report["ok"] is False
+    assert "Anomaly detection: could not be tested (SignInUnavailable)" in report["details"]
+    assert report["product_access"] == {
+        "ok": False,
+        "code": "product_check_failed",
+        "message": "The tool could not sign in again during the checks. Sign-in failed: "
+        "Adobe's sign-in service answered HTTP 503.",
     }
 
 
@@ -739,14 +894,18 @@ def test_check_as_json_keeps_the_notices_out_of_the_json(monkeypatch, capsys):
     ]
 
 
-def test_check_as_json_names_an_outage_of_the_sign_in_service_as_unreachable(monkeypatch, capsys):
+@pytest.mark.parametrize("status", [429, 503])
+def test_check_names_an_outage_of_the_sign_in_service_as_sign_in_failed(
+    monkeypatch, capsys, status
+):
+    """The exit code and the text format stay as they were. Only the code in the JSON changes."""
     from ahd.api import auth
 
     _file("config.json", A)
     monkeypatch.setattr(auth, "_sleep", lambda seconds: None)
 
     class Answer:
-        status_code = 503
+        status_code = status
         headers = None
 
         def json(self):
@@ -761,10 +920,15 @@ def test_check_as_json_names_an_outage_of_the_sign_in_service_as_unreachable(mon
 
     code, report, _err = _check(capsys, factory)
     assert code == 1 and report["ok"] is False
-    assert report["sign_in"]["code"] == "unreachable"
-    assert "HTTP 503" in report["sign_in"]["message"]
-    assert "This is a problem at Adobe, not with the credential" in report["sign_in"]["message"]
+    message = report["sign_in"]["message"]
+    assert report["sign_in"]["code"] == "sign_in_failed"
+    assert f"HTTP {status}, error server_error 3 times" in message
+    assert "The cause can be at Adobe, so the credential may be right" in message
+    assert "Adobe's message: Service temporarily unavailable." in message
     assert report["product_access"] == {"ok": None, "code": None, "message": None}
+    code = main(["check"], client_factory=factory)
+    out, err = capsys.readouterr()
+    assert code == 1 and out == "" and err == f"Error: {message}\n"
 
 
 def test_a_partial_file_with_some_variables_lists_what_the_file_itself_lacks(monkeypatch, capsys):

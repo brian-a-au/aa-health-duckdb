@@ -71,6 +71,15 @@ class ConfigError(Exception):
         self.missing = missing
 
 
+class OptionNameError(ConfigError):
+    """A name in an option, e.g., --rsid or --company, matches nothing that the credential can
+    see, or more than one thing. ahd check reports it as a usage error, as the live test of the
+    Adobe credentials standard asks. Other commands report it as any other ConfigError."""
+
+    def __init__(self, message: str):
+        super().__init__(message, "usage_error")
+
+
 def mask_client_id(client_id: str) -> str:
     """The client ID as the tool shows it: its first 4 and last 4 characters around four
     stars, e.g., 1a2b****9y0z. A client ID of 8 characters or fewer shows as four stars only.
@@ -158,23 +167,32 @@ def chosen_profile(flag: str | None) -> str | None:
     return flag or os.environ.get(PROFILE_ENV) or None
 
 
+# The code of a file that the lookup reads and cannot use.
+FILE_UNREADABLE = "file_unreadable"
+
+
 def read_config_object(path: Path, label: str) -> dict:
-    """Read a JSON file that must hold one object. Accepts a UTF-8 byte-order mark."""
+    """Read a JSON file that must hold one object. Accepts a UTF-8 byte-order mark.
+
+    A file that does not exist, cannot be read, is not JSON or holds no object raises a
+    ConfigError with the code file_unreadable. The message names the file and the problem."""
     try:
         # utf-8-sig: Windows PowerShell 5 writes UTF-8 with a byte-order mark.
         with Path(path).open(encoding="utf-8-sig") as fh:
             data = json.load(fh)
     except FileNotFoundError:
-        raise ConfigError(f"{label}: the file {path} was not found.") from None
+        raise ConfigError(f"{label}: the file {path} was not found.", FILE_UNREADABLE) from None
     except OSError as e:
         raise ConfigError(
-            f"{label}: could not read {path} ({e.strerror or type(e).__name__})."
+            f"{label}: could not read {path} ({e.strerror or type(e).__name__}).",
+            FILE_UNREADABLE,
         ) from None
     except ValueError:  # JSONDecodeError and UnicodeDecodeError
-        raise ConfigError(f"{label}: {path} is not valid UTF-8 JSON.") from None
+        raise ConfigError(f"{label}: {path} is not valid UTF-8 JSON.", FILE_UNREADABLE) from None
     if not isinstance(data, dict):
         raise ConfigError(
-            f"{label}: {path} must hold one JSON object, not a {type(data).__name__}."
+            f"{label}: {path} must hold one JSON object, not a {type(data).__name__}.",
+            FILE_UNREADABLE,
         )
     return data
 

@@ -2,7 +2,7 @@ import pytest
 import requests
 
 from ahd.api.auth import RETRY_AFTER_CAP
-from ahd.api.client import BUSY, FAILED, AdobeClient, ApiError
+from ahd.api.client import BUSY, FAILED, SIGN_IN_AGAIN, AdobeClient, ApiError
 
 # Every try, the first one included, for each kind of temporary error.
 BUSY_TRIES = BUSY.retries + 1
@@ -279,14 +279,15 @@ def test_parallel_401s_with_a_failed_sign_in_sign_in_once():
         try:
             c.post_report({})
         except SignInError as e:
-            return str(e)
+            return str(e), e.__notes__
         return "no error"
 
     with ThreadPoolExecutor(workers) as pool:
         results = list(pool.map(call, range(workers)))
-    # The threads that waited for the failed sign-in get its error and do not try again.
+    # The threads that waited for the failed sign-in get its error and do not try again. Each
+    # error says that it comes from a second sign-in.
     assert len(logins) == 1
-    assert results == ["Sign-in failed: the client secret is wrong."] * workers
+    assert results == [("Sign-in failed: the client secret is wrong.", [SIGN_IN_AGAIN])] * workers
 
 
 def test_a_request_after_a_failed_sign_in_tries_again():
@@ -717,3 +718,23 @@ def test_a_stopped_pacer_does_not_wait():
     stop.set()
     pacer.wait()
     assert clock.sleeps == []
+
+
+def test_the_text_of_an_api_error_is_cut_after_the_token_and_the_client_id_are_removed():
+    """Rule L2.5 of the credentials standard: a message from Adobe is cut to 200 characters,
+    after any secret is removed. The tool's own words around it do not count."""
+    said = "x" * 190 + " SECRET-TOKEN KEY123 " + "y" * 300
+    c, _s, _ = make([(400, {"errorCode": "bad_request " + "z" * 300, "message": said}, {})])
+    with pytest.raises(ApiError) as e:
+        c.get("/x")
+    assert e.value.message == "x" * 190 + " **** ****"
+    assert e.value.error_code == "bad_request " + "z" * 188
+    assert "SECRET-TOKEN" not in str(e.value) and "KEY123" not in str(e.value)
+    assert str(e.value).startswith("Adobe API error 400 [bad_request zzz")
+
+
+def test_a_short_api_error_keeps_its_whole_text():
+    c, _s, _ = make([(404, {"errorCode": "not_found", "errorDescription": "No such suite"}, {})])
+    with pytest.raises(ApiError) as e:
+        c.get("/x")
+    assert str(e.value) == "Adobe API error 404 [not_found]: No such suite"

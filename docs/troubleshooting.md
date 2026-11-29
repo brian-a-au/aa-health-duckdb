@@ -32,11 +32,16 @@ When sign-in fails, the tool says what is wrong and what to fix. The fixes happe
 | "the tool could not read the answer of the Analytics discovery call" | Analytics answered, but not in the form that the tool reads, e.g., with a page from a proxy. | Wait a little and run `ahd check` again. |
 | "This credential signs in but sees no report suites" | The product profile includes no report suites. `ahd check` and `ahd suites` exit with 2. `ahd run --all-suites` exits with 1. | Add the report suites to the product profile in the Admin Console. |
 | "did not come from Adobe's sign-in service" | Something between the computer and Adobe answered the sign-in request, e.g., a proxy or the sign-in page of a network. The credential may be fine. | Sign in to the network, e.g., the Wi-Fi of a hotel, or check the proxy settings. Then run `ahd check` again. |
-| "This credential cannot see the login company" | `--company` names a login company the credential cannot see. | Use one of the companies the message lists. |
+| "This credential cannot see the login company" | `--company` names a login company the credential cannot see. `ahd check` prints its usage with the message and exits with 2. The other commands exit with 1. | Use one of the companies the message lists. |
 
 Changes in the Admin Console can take a while to reach Analytics. Wait a little and run `ahd check` again.
 
-A message that says "This is a problem at Adobe, not with the credential" means that Adobe answered a sign-in request with a temporary error, e.g., HTTP 503, 3 times in a row. Sign-in makes two requests. The first gets a token from Adobe's sign-in service. The second is the Analytics discovery call, which finds the login company. The message names the one that failed. Wait a little and try again. Between the tries, the tool waits 1 second and then 3 seconds. When Adobe asks for a longer wait with a Retry-After header, the tool waits that long, up to 2 minutes.
+Sign-in makes two requests. The first gets a token from Adobe's sign-in service. The second is the Analytics discovery call, which finds the login company. Either one can get a temporary error from Adobe, e.g., HTTP 503, 3 times in a row:
+
+- For the token request, the message says "The cause can be at Adobe, so the credential may be right". It names the HTTP status, and it gives Adobe's own message when Adobe sent one. In the JSON of `ahd check`, the code is `sign_in_failed`.
+- For the discovery call, the message says "This is a problem at Adobe, not with the credential", because the token request worked. In the JSON of `ahd check`, the code is `product_check_failed`.
+
+In both cases, wait a few minutes and try again. Between the tries, the tool waits 1 second and then 3 seconds. When Adobe asks for a longer wait with a Retry-After header, the tool waits that long, up to 2 minutes.
 
 ## Limited access
 
@@ -102,6 +107,9 @@ When Adobe asks for a longer wait with a Retry-After header, the tool waits that
 - **"Profile name 'x' is not valid"**: a profile name holds only letters, digits, dots, dashes and underscores, starts with a letter or a digit, and has 64 characters or fewer.
 - **"is not valid UTF-8 JSON"**: the file has a syntax error, e.g., a missing comma or quote.
 - **"must hold one JSON object"**: the file holds a list or a single value, not `{ ... }`.
+- **"the file ... was not found"**: the file that `--config` names does not exist. Check the path.
+
+In these cases, and when the tool cannot read the file at all, `ahd config` names the problem `file_unreadable`. The tool stops at the file. It does not use a credential from another source, e.g., from the variables.
 - **"No credential was found"**: there is no profile, none of the variables `AHD_ORG_ID`, `AHD_CLIENT_ID`, `AHD_SECRET` and `AHD_SCOPES`, and no `config.json` in the current folder. The variables `ORG_ID`, `CLIENT_ID`, `SECRET` and `SCOPES` are not all set either, and no `.env` file in the current folder holds all four. When only some of them are set, the message names the ones that are missing. Run `ahd config` to see what the tool found. See [Configuration](configuration.md).
 - **A line that starts with "Notice"**: version 0.2.0 will look for the credential in another order, and the command would then use another credential or stop. The command still works as before. See [Notices and warnings](configuration.md#notices-and-warnings) for each notice and what you can do.
 - **"Other users of this computer can read"**: the group or other users can read the file with the credential. Make it private, e.g., with `chmod 600 config.json`.

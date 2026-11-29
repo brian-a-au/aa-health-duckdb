@@ -1754,6 +1754,85 @@ def test_check_by_suite_name(cfg, capsys):
     assert code == 0 and "Report suite: Test Suite" in capsys.readouterr().out
 
 
+def _twin_suites():
+    """Two report suites with the same name."""
+    fake = fake_for("rs1", events(3), custom_dims())
+    fake.gets["/reportsuites/collections/suites"] = {
+        "content": [{"rsid": "rs1", "name": "Twin"}, {"rsid": "rs2", "name": "Twin"}],
+        "lastPage": True,
+    }
+    return fake
+
+
+@pytest.mark.parametrize(
+    ("name", "error"),
+    [
+        ("nope", "No report suite has the ID or name 'nope'. Run ahd suites to list them."),
+        ("twin", "More than one report suite is named 'twin': rs1, rs2. Use the ID instead."),
+    ],
+)
+@pytest.mark.parametrize("form", ["text", "json"])
+def test_check_with_a_suite_name_that_matches_none_or_two_is_a_usage_error(
+    cfg, capsys, name, error, form
+):
+    """A name in an option is not a result of the live test, so there is no JSON."""
+    fake = _twin_suites()
+    with pytest.raises(SystemExit) as e:
+        main(
+            ["check", "--config", str(cfg), "--rsid", name, "--format", form],
+            client_factory=lambda c: fake,
+        )
+    out, err = capsys.readouterr()
+    assert e.value.code == 2
+    assert out == ("" if form == "json" else "Signed in using config.json\n")
+    assert err.startswith("usage: ahd check ") and err.endswith(f"ahd check: error: {error}\n")
+
+
+@pytest.mark.parametrize("form", ["text", "json"])
+def test_check_with_a_login_company_that_the_credential_cannot_see_is_a_usage_error(
+    cfg, capsys, form
+):
+    from ahd.api import auth
+
+    company = {"globalCompanyId": "co1", "companyName": "One"}
+    discovery = {"imsOrgs": [{"imsOrgId": CONFIG["org_id"], "companies": [company]}]}
+
+    class Answer:
+        status_code = 200
+        headers = None
+
+        def __init__(self, body):
+            self.body = body
+
+        def json(self):
+            return self.body
+
+    class Session:
+        def post(self, url, data=None, timeout=None):
+            return Answer({"access_token": "stub-token"})
+
+        def get(self, url, headers=None, timeout=None):
+            return Answer(discovery)
+
+    def connect(creds, company_id=None):
+        auth.sign_in(Session(), creds, company_id)
+
+    with pytest.raises(SystemExit) as e:
+        main(
+            ["check", "--config", str(cfg), "--company", "co3", "--format", form],
+            client_factory=connect,
+        )
+    out, err = capsys.readouterr()
+    assert e.value.code == 2 and out == ""
+    assert err.endswith(
+        "ahd check: error: This credential cannot see the login company 'co3'. It can see: "
+        "One (co1).\n"
+    )
+    # Other commands report it as before, with exit code 1.
+    assert main(["suites", "--config", str(cfg), "--company", "co3"], client_factory=connect) == 1
+    assert "Error: This credential cannot see the login company 'co3'" in capsys.readouterr().err
+
+
 def test_runs_shows_duration(tmp_path, cfg, capsys):
     fake = fake_for("rs1", events(3), custom_dims())
     main(

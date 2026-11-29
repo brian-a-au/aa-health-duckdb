@@ -41,7 +41,7 @@ from ahd.api.auth import (
     SignInUnavailable,
     failed_step,
 )
-from ahd.api.client import AdobeClient, ApiError
+from ahd.api.client import SIGN_IN_AGAIN, AdobeClient, ApiError
 from ahd.catalog import CUSTOM_GROUPS
 from ahd.config import (
     MASK,
@@ -49,6 +49,7 @@ from ahd.config import (
     ConfigError,
     Credentials,
     Lookup,
+    OptionNameError,
     check_report,
     chosen_profile,
     find,
@@ -151,11 +152,14 @@ SEGMENT_WITH_RUN = (
 )
 NO_SELECTION = "Say which runs to delete with --run N or --before YYYY-MM-DD."
 
+# The start of the message of the product access result after a failed second sign-in.
+SIGN_IN_AGAIN_FAILED = "The tool could not sign in again during the checks."
+
 ACCESS_FIX = (
     "Fix: in the Adobe Admin Console, add the OAuth Server-to-Server credential's technical "
-    "account to a product profile that includes this report suite's metrics and dimensions "
-    'and the Report Suite Tools item "Anomaly Detection". Changes in the Admin Console can '
-    "take a while to reach Analytics, so wait a little and run this check again."
+    "account to an Adobe Analytics product profile that includes this report suite's metrics "
+    'and dimensions and the Report Suite Tools item "Anomaly Detection". Changes in the Admin '
+    "Console can take a while to reach Analytics, so wait a little and run this check again."
 )
 
 SENSITIVITY_NEEDS_LOCAL = (
@@ -687,6 +691,9 @@ def _check_json(args: argparse.Namespace, factory: Callable[..., Any]) -> int:
       Analytics answered HTTP 401 or 403
     - product_check_failed when Analytics answered with another error, see _product_code
     - unreachable when no answer came, e.g., after a network error
+
+    When the client signs in again during the checks and that sign-in fails, the message says
+    so and gives the reason.
     """
     creds = _credentials(args)
     lines: list[str] = []
@@ -715,6 +722,8 @@ def _check_json(args: argparse.Namespace, factory: Callable[..., Any]) -> int:
         try:
             with redirect_stdout(out):
                 access = _access(args, client, errors)
+        except OptionNameError:
+            raise
         except (ConfigError, ApiError, SignInError, requests.RequestException) as e:
             out.write(f"Error: {_error_text(e)}\n")
             errors.append(e)
@@ -739,6 +748,9 @@ def _check_json(args: argparse.Namespace, factory: Callable[..., Any]) -> int:
                     )
                 if failed_code == "no_product_access":
                     message = f"{message} {ACCESS_FIX}"
+                if SIGN_IN_AGAIN in getattr(error, "__notes__", ()):
+                    reason = _error_text(error)
+                    message = f"{SIGN_IN_AGAIN_FAILED} {reason[0].upper()}{reason[1:]}"
             steps[PRODUCT_ACCESS] = _step(False, failed_code, message)
     report = {
         "schema": "adobe-credentials/v1/live-test",
@@ -755,9 +767,16 @@ def _check_json(args: argparse.Namespace, factory: Callable[..., Any]) -> int:
 
 
 def _check(args: argparse.Namespace, factory: Callable[..., Any]) -> int:
-    if args.format == "json":
-        return _check_json(args, factory)
-    return _check_access(args, _connect(args, factory))
+    """ahd check. A name in --rsid or --company that matches nothing that the credential can
+    see, or more than one thing, is a usage error with exit code 2. It is not a result of the
+    live test, so ahd check --format json prints no JSON for it."""
+    try:
+        if args.format == "json":
+            return _check_json(args, factory)
+        return _check_access(args, _connect(args, factory))
+    except OptionNameError as e:
+        # usage_error prints the usage of the command and the message, and exits with 2.
+        return args.usage_error(str(e))
 
 
 # What _access found: every check passed, the credential sees too little, or a check did not run.
@@ -774,9 +793,15 @@ def _product_code(error: BaseException) -> str:
     other error answer, e.g., HTTP 503 after the tries of the client or an answer that the tool
     could not read, shows neither access nor missing access. Without an answer, e.g., after a
     network error, Analytics was not reached.
+
+    A SignInError here comes from a sign-in that the client made again, e.g., after HTTP 401.
+    The first sign-in worked, so it does not show missing access. It is unreachable when the
+    sign-in step would say so for the same answer, e.g., one that did not come from Adobe.
     """
     if isinstance(error, ApiError):
         return "no_product_access" if error.status in (401, 403) else "product_check_failed"
+    if isinstance(error, SignInError):
+        return "unreachable" if error.code == "unreachable" else "product_check_failed"
     return "unreachable"
 
 

@@ -19,6 +19,8 @@ How the words of a case map to ahd:
   known-differences.json does not list the rule. Such a case tests a notice that ahd has no
   reason to print.
 - The product answers are the answers of the discovery call, which finds the login company.
+- A source with the key file gets no file (missing), or a file with the text that the cases
+  README gives (not_json and not_an_object).
 """
 
 import json
@@ -119,11 +121,20 @@ def _values(source: dict) -> dict:
     return values
 
 
+# The text of a file source that cannot be used, by the word of its key file.
+BROKEN_FILES = {"not_json": '{"org_id": ', "not_an_object": "[]"}
+
+
 def _write_json(path: Path, source: dict) -> None:
+    """Write the file of a source. A source with file set to missing gets no file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps({**_values(source), **source.get("extra_keys", {})}), encoding="utf-8"
-    )
+    if source.get("file") == "missing":
+        return
+    text = BROKEN_FILES.get(source.get("file", ""))
+    if text is None:
+        assert "file" not in source, f"The adapter does not know the file {source['file']}"
+        text = json.dumps({**_values(source), **source.get("extra_keys", {})})
+    path.write_text(text, encoding="utf-8")
     path.chmod(int(source.get("file_mode", "0600"), 8))
 
 
@@ -155,7 +166,7 @@ def build(case: dict, tmp_path: Path, monkeypatch) -> Built:
         if "secret" in _values(source):
             built.secrets.append(_values(source)["secret"])
         if kind in ("flag_profile", "profile_variable", "profile_variable_target"):
-            if "credential" in source:
+            if "credential" in source or "file" in source:
                 _write_json(profile_dir(source["name"]) / "config.json", source)
             if kind == "flag_profile":
                 built.profile = source["name"]
