@@ -2,7 +2,7 @@
 
 This file lists the changes in each release. The version numbers follow [Semantic Versioning](https://semver.org/). Until 1.0.0, a minor release, e.g., 0.2.0, may change the database layout or the command options. A patch release holds fixes and additions that break nothing. The tool then asks you to start a new database file, and this file says so.
 
-## Unreleased
+## 0.1.23 (2026-11-29)
 
 This release makes the tool follow Levels 1 and 2 of the Adobe credentials standard, version 1, which its companion tools follow too. You can now see which credential the tool finds, and read the result of `ahd check` as JSON. The tool finds the same credential as before in every setup that worked before. The database layout stays at version 7, and the views stay at version 9, so every file keeps working as it is.
 
@@ -13,7 +13,7 @@ This release makes the tool follow Levels 1 and 2 of the Adobe credentials stand
 - In the JSON of `ahd check`, the result for Analytics has these codes when it fails:
   - `no_product_access` when the credential sees too little, and when Analytics answers HTTP 401 or 403.
   - `product_check_failed` when Analytics answers with another error, e.g., HTTP 503 after 3 tries or an answer that the tool cannot read. The message names the HTTP status, or says that the tool could not read the answer.
-  - `unreachable` only when no answer came, e.g., after a network error or a timeout.
+  - `unreachable` when no answer came, e.g., after a network error or a timeout.
   - When the tool signs in again during the checks, e.g., after its token ran out, and that sign-in fails, the code is `product_check_failed`. It is `unreachable` when no answer came, or when the answer did not come from Adobe. The message starts with "The tool could not sign in again during the checks." and gives the reason.
 - `ahd config` names a file that it cannot use with the problem `file_unreadable`. This is a `--config` file that does not exist, and a profile, a `--config` file or `./config.json` that is not valid JSON or does not hold one JSON object. The message names the file and the problem, as the error of the other commands did before.
 
