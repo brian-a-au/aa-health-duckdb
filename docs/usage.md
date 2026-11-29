@@ -68,7 +68,7 @@ A segment ID that is not in the list still works. The tool uses the text as it i
 
 When nothing matches a dimension or metric, the tool suggests an ID such as `evar1`, or the name shown in Analysis Workspace.
 
-`--company` takes a global company ID or a name. Both match in any case, and spaces before or after the text are ignored. If two login companies match, the tool uses the first one that Adobe lists.
+`--company` takes a global company ID or a name. Both match in any case, and spaces before or after the text are ignored. If two login companies match, the tool uses the first one that Adobe lists. If none matches, the command stops. `ahd check` then prints its usage and exits with 2. The other commands exit with 1.
 
 With several `--rsid` options, `ahd run` matches each one before it checks any suite. If one does not match, the command stops and checks no suite. A suite that you give twice, e.g., once by ID and once by name, is checked once.
 
@@ -98,6 +98,8 @@ ahd check --rsid "My Suite"
 
 Without `--rsid`, it prints the login company and how many report suites the credential can see. With `--rsid`, it also counts the custom events, eVars and props and tests anomaly detection. When something is missing, it explains the fix in plain words. Run it before your first full run, and after any change in the Adobe Admin Console.
 
+`--rsid` and `--company` name things in Analytics. When `--rsid` matches no report suite that the credential can see, or matches the name of more than one suite, the command prints its usage and the error on stderr, and exits with 2. The same holds for a `--company` that matches no login company. This is a wrong option and not a result of the test, so `--format json` prints no JSON in this case. E.g., `ahd check --rsid nope` ends with "ahd check: error: No report suite has the ID or name 'nope'. Run ahd suites to list them."
+
 With `--format json`, the command prints one JSON object. It holds two results, because one can work while the other fails:
 
 - `sign_in` is the request for a token to Adobe's sign-in service.
@@ -111,10 +113,12 @@ Each result has `ok`, `code` and `message`. `ok` is `null` when the step did not
 | `bad_secret` | `sign_in` | Adobe rejected the secret. |
 | `scopes_rejected` | `sign_in` | Adobe rejected the scopes. |
 | `wrong_org` | `sign_in` | The org ID does not belong to the credential. |
-| `sign_in_failed` | `sign_in` | The sign-in failed for another reason. The message holds Adobe's own text, cut to 200 characters. |
+| `sign_in_failed` | `sign_in` | The sign-in failed for another reason. The message holds Adobe's own text. It also covers HTTP 429 or a 5xx status that the sign-in service still answered after 3 tries. The message then names the status and says that the cause can be at Adobe, so the credential may be right. |
 | `no_product_access` | `product_access` | The sign-in worked, and the credential sees too little, e.g., no Analytics company or no report suites. It also covers an answer of HTTP 401 or 403 from Analytics. With `--rsid`, this also covers a suite without custom components and a suite where the credential may not use anomaly detection. |
-| `product_check_failed` | `product_access` | The sign-in worked, and Analytics answered, but the answer shows neither access nor missing access. This is HTTP 429 or a 5xx status that is still there after the tries, another 4xx status than 401 and 403, or an answer that the tool could not read. The message names the HTTP status, or says that the tool could not read the answer. |
-| `unreachable` | either | No answer came, e.g., the connection failed or timed out. For `sign_in`, it also means that the answer did not come from Adobe's sign-in service, or that the sign-in service answered HTTP 429 or a 5xx status 3 times. |
+| `product_check_failed` | `product_access` | The sign-in worked, and Analytics answered, but the answer shows neither access nor missing access. This is HTTP 429 or a 5xx status that is still there after the tries, another 4xx status than 401 and 403, or an answer that the tool could not read. The message names the HTTP status, or says that the tool could not read the answer. It also covers a second sign-in during the checks that failed, e.g., after the token ran out, when the sign-in service answered. The message then starts with "The tool could not sign in again during the checks." and gives the reason. |
+| `unreachable` | either | No answer came, e.g., the connection failed or timed out. For `sign_in`, it also means that the answer did not come from Adobe's sign-in service. A second sign-in during the checks that gets no answer, or an answer that did not come from Adobe, is `unreachable` for `product_access`. |
+
+A message holds at most 200 characters of text from Adobe. Before it cuts the text, the tool replaces the secret and the token with `****` and shows the client ID masked. The tool's own words around the text do not count toward the 200 characters.
 
 `ok` at the top is true only when the exit code is 0. When a check after the sign-in fails, `product_access` has `ok` false, and its `message` is the last line of `details`, which says what is wrong. `source` names where the credential came from. `details` holds the lines that the text format prints after the sign-in, e.g., "Report suites visible: 12". The exit code is the same as for the text format. The JSON never holds the secret or the client ID. When the tool finds no credential, it prints the error on stderr and no JSON. Use [`ahd config`](#config) for that case.
 
@@ -161,7 +165,8 @@ With `--format json`, the keys are `ok`, `profile`, `sources`, `credential`, `pr
 
 | Code | Meaning |
 |---|---|
-| `no_credential` | The tool found no credential, or it could not read the file, or `--config` came with all four `AHD_` variables. The message says which. |
+| `no_credential` | The tool found no credential, or `--config` came with all four `AHD_` variables. The message says which. |
+| `file_unreadable` | The profile, the `--config` file or `./config.json` cannot be used. The file named by `--config` does not exist, or a file cannot be read, is not valid JSON or does not hold one JSON object. The message names the file and the problem. The tool stops there and does not use a source after it. |
 | `partial_source` | The source lacks one or more of the four keys. `missing` names them. |
 | `profile_not_found` | The profile does not exist. |
 | `invalid_profile_name` | The profile name is not valid. |
@@ -561,7 +566,7 @@ ahd import backup/2026-11 --db data/other.duckdb
 |---|---|
 | 0 | Everything worked. `alerts` printed at least one alert. |
 | 1 | The command failed. The message on stderr says why. `config` exits with 1 when it finds no whole credential, and prints why on stdout. `run` also exits with 1 when the run ends "failed". `prune` also exits with 1 when you answer no, or when a run that `--run` names is not stored. `alerts` also exits with 1 when a suite has no finished run. A variable that does not go with an option also gives 1, e.g., `AA_PROFILE` or all four credential variables with `--config`. |
-| 2 | `check` found limited access, or a check could not be run. `check` or `suites` found no report suites. Any command also exits with 2 when an option is wrong, e.g., `--change-alert 12`, or when two options do not go together, e.g., `--profile` with `--config`, and prints its usage. |
+| 2 | `check` found limited access, or a check could not be run. `check` or `suites` found no report suites. `check` also exits with 2 when `--rsid` or `--company` matches nothing that the credential can see, or `--rsid` matches more than one suite. Any command also exits with 2 when an option is wrong, e.g., `--change-alert 12`, or when two options do not go together, e.g., `--profile` with `--config`, and prints its usage. |
 | 3 | `run` or `individual` finished, but some columns or requests had problems. The report's status section lists them. After a run of several suites, at least one suite ended "partial" and none failed. |
 | 4 | `alerts` found no alerts in the chosen runs. See [Exit codes of alerts](#exit-codes-of-alerts). |
 | 130 | You stopped the command with Ctrl-C. A run that `ahd run` had started is marked "failed". A pair that `ahd individual` was adding is removed. |

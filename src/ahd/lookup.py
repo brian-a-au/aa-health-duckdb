@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from ahd.api.client import unreadable
-from ahd.config import ConfigError
+from ahd.config import ConfigError, OptionNameError
 from ahd.text import inert
 
 PAGE_SIZE = 1000
@@ -72,10 +72,12 @@ def _pick(
         return named[0]["id"]
     if len(named) > 1:
         ids = ", ".join(inert(r["id"]) for r in named)
-        raise ConfigError(f"More than one {what} is named {value!r}: {ids}. Use the ID instead.")
+        raise OptionNameError(
+            f"More than one {what} is named {value!r}: {ids}. Use the ID instead."
+        )
     if id_shape is not None and id_shape.fullmatch(value):
         return value
-    raise ConfigError(f"No {what} has the ID or name {value!r}. {hint}")
+    raise OptionNameError(f"No {what} has the ID or name {value!r}. {hint}")
 
 
 def resolve_suite(client: Any, value: str, suites: list[dict] | None = None) -> str:

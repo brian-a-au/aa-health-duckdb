@@ -180,8 +180,9 @@ def test_file_not_found(tmp_path):
 
 
 def test_unreadable_file(tmp_path):
-    with pytest.raises(ConfigError, match="could not read"):
+    with pytest.raises(ConfigError, match="could not read") as e:
         read_config_object(tmp_path, "Config file")  # a folder, not a file
+    assert e.value.code == "file_unreadable"
 
 
 def test_profiles_folder_without_home(monkeypatch):

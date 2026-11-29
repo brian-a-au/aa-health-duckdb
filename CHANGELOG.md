@@ -9,11 +9,20 @@ This release makes the tool follow Levels 1 and 2 of the Adobe credentials stand
 **New command and option**
 
 - `ahd config` shows which credential the tool finds and where it comes from. It makes no call to Adobe. It shows the organization ID, the scopes, and the client ID with only its first 4 and last 4 characters, e.g., `1a2b****9y0z`. A secret that is set shows as `****`. It also lists each source that is not used, each problem and each notice. `--format json` prints the same as JSON for a program.
-- `ahd check --format json` prints the result as JSON. It holds one result for the sign-in and one for the call to Analytics that finds the login company, each with a code, e.g., `bad_secret`. `ok` is true only when the exit code is 0. When a later check fails, e.g., the credential sees no report suites, the result for Analytics has `ok` false and says why. When Adobe's sign-in service answers with a temporary error, e.g., HTTP 503, the code is `unreachable`. The text output of `ahd check` does not change.
+- `ahd check --format json` prints the result as JSON. It holds one result for the sign-in and one for the call to Analytics that finds the login company, each with a code, e.g., `bad_secret`. `ok` is true only when the exit code is 0. When a later check fails, e.g., the credential sees no report suites, the result for Analytics has `ok` false and says why. When Adobe's sign-in service still answers HTTP 429 or a 5xx status after 3 tries, the code is `sign_in_failed`, and the message names the status and says that the cause can be at Adobe. The code is `unreachable` only when no answer came, or when the answer did not come from Adobe. A message holds at most 200 characters of text from Adobe, after the secret and the token are replaced with `****`.
 - In the JSON of `ahd check`, the result for Analytics has these codes when it fails:
   - `no_product_access` when the credential sees too little, and when Analytics answers HTTP 401 or 403.
   - `product_check_failed` when Analytics answers with another error, e.g., HTTP 503 after 3 tries or an answer that the tool cannot read. The message names the HTTP status, or says that the tool could not read the answer.
   - `unreachable` only when no answer came, e.g., after a network error or a timeout.
+  - When the tool signs in again during the checks, e.g., after its token ran out, and that sign-in fails, the code is `product_check_failed`. It is `unreachable` when no answer came, or when the answer did not come from Adobe. The message starts with "The tool could not sign in again during the checks." and gives the reason.
+- `ahd config` names a file that it cannot use with the problem `file_unreadable`. This is a `--config` file that does not exist, and a profile, a `--config` file or `./config.json` that is not valid JSON or does not hold one JSON object. The message names the file and the problem, as the error of the other commands did before.
+
+**Changes to `ahd check`**
+
+- When `--rsid` matches no report suite that the credential can see, or matches the name of more than one suite, `ahd check` now prints its usage and the error on stderr and exits with 2. It exited with 1 before. The same holds for a `--company` that matches no login company. `ahd check --format json` prints no JSON in these cases. The other commands still exit with 1 for such a name.
+- When Adobe's sign-in service answers HTTP 429 or a 5xx status 3 times, the message now says "The cause can be at Adobe, so the credential may be right. Wait a few minutes and try again." It gives Adobe's own message too, when Adobe sent one. It said before that this was a problem at Adobe and not with the credential. The exit code stays 1 for every command that signs in.
+- The fix that `ahd check --rsid` prints for a suite without custom components, or without anomaly detection, now names an Adobe Analytics product profile, not only a product profile.
+- The error text of an Analytics answer now holds at most 200 characters of Adobe's own text, in every command. Before the text is cut, the token is replaced with `****` and the client ID is masked.
 
 **More ways to give the credential**
 

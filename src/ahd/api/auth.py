@@ -15,7 +15,7 @@ from typing import Any
 
 import requests
 
-from ahd.config import MASK, Credentials, mask_client_id
+from ahd.config import MASK, Credentials, OptionNameError, mask_client_id
 from ahd.text import inert
 
 IMS_TOKEN_URL = "https://ims-na1.adobelogin.com/ims/token/v3"
@@ -163,16 +163,21 @@ def _missing_scopes(scopes: str) -> list[str]:
     return [s for s in REQUIRED_SCOPES if s not in have]
 
 
-def _adobe_text(description: str, creds: Credentials) -> str:
-    """The error or the error description of an answer, safe to show: no secret, the client ID only as
+def adobe_text(text: str, secrets: tuple[str, ...], client_id: str) -> str:
+    """Text from an answer of Adobe, safe to show: no secret, the client ID only as
     mask_client_id() shows it, no character that changes the terminal, and no longer than
-    ADOBE_TEXT_LIMIT."""
-    text = description
-    if creds.secret:
-        text = text.replace(creds.secret, MASK)
-    if creds.client_id:
-        text = text.replace(creds.client_id, mask_client_id(creds.client_id))
+    ADOBE_TEXT_LIMIT. The secrets are removed first, so that no part of one is left at the cut."""
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, MASK)
+    if client_id:
+        text = text.replace(client_id, mask_client_id(client_id))
     return inert(text)[:ADOBE_TEXT_LIMIT]
+
+
+def _adobe_text(description: str, creds: Credentials) -> str:
+    """The error or the error description of a sign-in answer, safe to show. See adobe_text."""
+    return adobe_text(description, (creds.secret,), creds.client_id)
 
 
 def failed_step(error: BaseException) -> str:
@@ -272,13 +277,15 @@ def get_token(session: Any, creds: Credentials, wait: Wait | None = None) -> str
     # that sends the request back. So it gets the same care as the error description.
     code = f", error {_adobe_text(error, creds)}" if error else ""
     if _is_temporary(resp.status_code):
-        # An outage is not a failure of the credential, so it has the code of the discovery
-        # call for the same case, and the message of the tool stays in the JSON of ahd check.
+        # Adobe answered, so this is sign_in_failed and not unreachable. The credential may be
+        # right, so the message names the status and says that the cause can be at Adobe. It
+        # stays whole in the JSON of ahd check, with Adobe's own text in it.
+        said = f" Adobe's message: {_adobe_text(desc, creds)}." if desc else ""
         raise SignInUnavailable(
             f"Sign-in failed: Adobe's sign-in service answered HTTP {resp.status_code}{code} "
-            f"{SIGN_IN_TRIES} times. This is a problem at Adobe, not with the credential. Wait a "
-            "little and try again.",
-            "unreachable",
+            f"{SIGN_IN_TRIES} times.{said} The cause can be at Adobe, so the credential may be "
+            "right. Wait a few minutes and try again.",
+            "sign_in_failed",
         )
     raise SignInError(
         f"Sign-in failed: Adobe answered HTTP {resp.status_code}{code}. Check the credential in "
@@ -366,10 +373,9 @@ def find_company(
         if wanted in (cid.lower(), name.lower()):
             return cid, name, len(companies)
     names = ", ".join(f"{inert(name) or '(no name)'} ({inert(cid)})" for cid, name in companies)
-    raise SignInError(
-        f"This credential cannot see the login company {company_id!r}. It can see: {names}.",
-        "no_product_access",
-        PRODUCT_ACCESS,
+    # A name in --company is not a result of the sign-in, so this is an OptionNameError.
+    raise OptionNameError(
+        f"This credential cannot see the login company {company_id!r}. It can see: {names}."
     )
 
 

@@ -16,7 +16,7 @@ from ahd.api.auth import (
     get_token,
     sign_in,
 )
-from ahd.config import Credentials
+from ahd.config import Credentials, OptionNameError
 
 FULL_SCOPES = "openid, AdobeID, read_organizations, additional_info.projectedProductContext"
 CREDS = Credentials("ORG1@AdobeOrg", "client-abc", "secret-xyz", FULL_SCOPES)
@@ -90,11 +90,21 @@ def test_org_match_ignores_case_and_picks_the_right_org():
     assert sign_in(s, CREDS).company_id == "co9"
 
 
+def _wrong_company(session, company_id):
+    """The error for a login company that the credential cannot see. It is an error of the
+    option, not of the sign-in."""
+    with pytest.raises(OptionNameError) as e:
+        sign_in(session, CREDS, company_id)
+    text = str(e.value)
+    assert CREDS.secret not in text and "TOKEN-1" not in text
+    return text
+
+
 def test_chosen_company():
     s = Session(GOOD_TOKEN, orgs(org(companies=("co1", "co2"))))
     assert sign_in(s, CREDS, "co2").company_id == "co2"
     assert sign_in(s, CREDS, "name CO2").company_id == "co2"  # by name, any case
-    text = _fails(s, company_id="co3")
+    text = _wrong_company(s, "co3")
     assert "cannot see the login company 'co3'" in text
     assert "Name co1 (co1), Name co2 (co2)" in text
 
@@ -102,7 +112,7 @@ def test_chosen_company():
 def test_the_company_list_of_the_error_cannot_change_the_terminal():
     evil = {"globalCompanyId": "co\x1b[2J1", "companyName": "Evil\x1b[2J\u202eco"}
     s = Session(GOOD_TOKEN, orgs({"imsOrgId": "ORG1@AdobeOrg", "companies": [evil]}))
-    text = _fails(s, company_id="co3")
+    text = _wrong_company(s, "co3")
     assert "It can see: Evil?[2J?co (co?[2J1)." in text
 
 
@@ -184,14 +194,19 @@ def test_a_lasting_network_error_in_sign_in_is_raised(waits):
     assert len(_posts(s)) == SIGN_IN_TRIES
 
 
-def test_a_lasting_server_error_says_it_is_temporary(waits):
+@pytest.mark.parametrize("status", [429, 500, 503])
+def test_a_lasting_server_error_says_it_is_temporary(waits, status):
+    """HTTP 429 or a 5xx after every try is sign_in_failed, with a message that names the
+    status and says that the cause can be at Adobe."""
     from ahd.api.auth import SignInUnavailable
 
-    s = ScriptedSession(*[(503, {"error": "server_error"})] * SIGN_IN_TRIES)
+    s = ScriptedSession(*[(status, {"error": "server_error"})] * SIGN_IN_TRIES)
     with pytest.raises(SignInUnavailable) as e:
         sign_in(s, CREDS)
     text = str(e.value)
-    assert "HTTP 503" in text and "Wait a little and try again." in text
+    assert (e.value.code, e.value.step) == ("sign_in_failed", "sign_in")
+    assert f"HTTP {status}, error server_error {SIGN_IN_TRIES} times" in text
+    assert "The cause can be at Adobe" in text and "try again." in text
     assert "Check the credential" not in text and "secret-xyz" not in text
     assert len(_posts(s)) == SIGN_IN_TRIES and len(waits) == SIGN_IN_TRIES - 1
 
@@ -477,10 +492,24 @@ def test_the_error_of_the_sign_in_answer_holds_no_secret_and_only_the_masked_cli
     assert len(text) < 500
 
 
-def test_a_lasting_server_error_of_the_sign_in_is_unreachable_and_keeps_its_own_message(waits):
+def test_a_lasting_server_error_of_the_sign_in_is_sign_in_failed_with_its_own_message(waits):
     body = {"error": "server_error", "error_description": "Service temporarily unavailable"}
     with pytest.raises(SignInError) as e:
         get_token(Session((503, body)), CREDS)
-    assert e.value.code == "unreachable" and e.value.step == "sign_in"
+    assert e.value.code == "sign_in_failed" and e.value.step == "sign_in"
     assert e.value.adobe_text == ""
-    assert "This is a problem at Adobe, not with the credential" in str(e.value)
+    assert str(e.value) == (
+        "Sign-in failed: Adobe's sign-in service answered HTTP 503, error server_error 3 times. "
+        "Adobe's message: Service temporarily unavailable. The cause can be at Adobe, so the "
+        "credential may be right. Wait a few minutes and try again."
+    )
+
+
+def test_the_message_of_a_lasting_server_error_is_cut_after_the_secret_is_removed(waits):
+    creds = Credentials("ORG1@AdobeOrg", "client-abc-0123456789", "secret-xyz", FULL_SCOPES)
+    said = "x" * 195 + creds.secret + "y" * 300
+    with pytest.raises(SignInError) as e:
+        get_token(Session((503, {"error_description": said})), creds)
+    text = str(e.value)
+    assert f"Adobe's message: {'x' * 195}****y. The cause can be at Adobe" in text
+    assert creds.secret not in text and "secr" not in text and "y" * 10 not in text

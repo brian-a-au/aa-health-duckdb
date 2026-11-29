@@ -17,6 +17,7 @@ from requests.adapters import HTTPAdapter
 
 from ahd.api.auth import (
     TEMPORARY_ERRORS,
+    adobe_text,
     get_token,
     header_for,
     retry_after,
@@ -75,6 +76,9 @@ NOT_JSON = "Adobe sent an answer that could not be read as JSON."
 # Network errors that are worth another try, the same as for the sign-in. ChunkedEncodingError
 # means the connection dropped while the answer was being read.
 RETRIED_ERRORS = TEMPORARY_ERRORS
+# The note on the error of a sign-in that the client makes again, e.g., after HTTP 401. The
+# first sign-in worked, so ahd check does not take such an error for missing access.
+SIGN_IN_AGAIN = "The client could not sign in again."
 
 
 class ApiError(Exception):
@@ -288,7 +292,7 @@ class AdobeClient:
                 tries[kind] += 1
                 self._wait(f"HTTP {status}", method, path, tries[kind], delay)
                 continue
-            return self._finish(resp)
+            return self._finish(resp, header)
 
     def _wait(self, what: str, method: str, path: str, retry: int, delay: float) -> None:
         log.debug("%s from %s %s, retry %d in %.1fs", what, method, inert(path), retry, delay)
@@ -317,6 +321,8 @@ class AdobeClient:
                     # The waits between the sign-in tries end at stop(), so the sign-in may
                     # have failed only because of it. Ctrl-C itself is raised as it is.
                     raise Stopped("The client was stopped.") from None
+                if isinstance(e, Exception):
+                    e.add_note(SIGN_IN_AGAIN)
                 self._sign_in_error = e
                 raise
             self._sign_in_error = None
@@ -337,12 +343,18 @@ class AdobeClient:
         return BUSY if err is not None and err[0] == TEMPORARY_403 else None
 
     @staticmethod
-    def _finish(resp: Any) -> Any:
+    def _finish(resp: Any, header: dict) -> Any:
+        """The body of the answer, or an ApiError. The error code and the message of the error
+        come from Adobe. Each is cut to ADOBE_TEXT_LIMIT characters, after the token of the
+        request is replaced with **** and its client ID is masked."""
         status = resp.status_code
         body = _json_or_none(resp)
         err = _error_fields(body)
         if err and (status == 200 or status >= 400):
-            raise ApiError(status, err[1] or "Adobe returned an error", err[0])
+            token = str(header.get("Authorization") or "").removeprefix("Bearer ")
+            api_key = str(header.get("x-api-key") or "")
+            code, message = (adobe_text(text, (token,), api_key) for text in err)
+            raise ApiError(status, message or "Adobe returned an error", code)
         if status >= 400:
             raise ApiError(status, f"Adobe returned HTTP {status}")
         if not isinstance(body, (dict, list)):
