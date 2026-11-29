@@ -105,6 +105,10 @@ EXIT_PIPE_CLOSED = 141
 # send them with "ahd alerts ... && send". 1 is an error and 2 a wrong option, as for every
 # command, and 3 is a partial run.
 EXIT_NO_ALERTS = 4
+# ahd check found limited access or could not run a check, or ahd check or ahd suites found no
+# report suites. These are results, not wrong options, so they do not use 2, which argparse and
+# the Adobe credentials standard use for a usage error. Version 0.1.22 used 2 for them.
+EXIT_LIMITED_ACCESS = 5
 STOPPED = (
     "Stopped by Ctrl-C. A run that ahd run had started is marked failed. A pair that ahd "
     "individual was adding is removed."
@@ -642,7 +646,7 @@ def _suites(args: argparse.Namespace, factory: Callable[..., Any]) -> int:
     client = _connect(args, factory)
     rows = list_suites(client)
     _print_table(rows, NO_REPORT_SUITES)
-    return 0 if rows else 2
+    return 0 if rows else EXIT_LIMITED_ACCESS
 
 
 def _segments(args: argparse.Namespace, factory: Callable[..., Any]) -> int:
@@ -769,7 +773,8 @@ def _check_json(args: argparse.Namespace, factory: Callable[..., Any]) -> int:
 def _check(args: argparse.Namespace, factory: Callable[..., Any]) -> int:
     """ahd check. A name in --rsid or --company that matches nothing that the credential can
     see, or more than one thing, is a usage error with exit code 2. It is not a result of the
-    live test, so ahd check --format json prints no JSON for it."""
+    live test, so ahd check --format json prints no JSON for it. Limited access, a check that
+    could not run and no report suites are results, with EXIT_LIMITED_ACCESS."""
     try:
         if args.format == "json":
             return _check_json(args, factory)
@@ -783,7 +788,11 @@ def _check(args: argparse.Namespace, factory: Callable[..., Any]) -> int:
 ACCESS_OK = "ok"
 ACCESS_MISSING = "missing"
 ACCESS_UNTESTED = "untested"
-ACCESS_EXIT = {ACCESS_OK: 0, ACCESS_MISSING: 2, ACCESS_UNTESTED: 2}
+ACCESS_EXIT = {
+    ACCESS_OK: 0,
+    ACCESS_MISSING: EXIT_LIMITED_ACCESS,
+    ACCESS_UNTESTED: EXIT_LIMITED_ACCESS,
+}
 
 
 def _product_code(error: BaseException) -> str:

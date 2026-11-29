@@ -271,7 +271,7 @@ def test_check_reports_restricted_profile(tmp_path, cfg, capsys):
         ["check", "--config", str(cfg), "--rsid", "rs1"],
         client_factory=lambda c, company_id=None: fake,
     )
-    assert code == 2
+    assert code == 5
     assert "product profile" in capsys.readouterr().out
 
 
@@ -332,7 +332,7 @@ def test_check_anomaly_denied(tmp_path, cfg, capsys):
         ["check", "--config", str(cfg), "--rsid", "rs1"],
         client_factory=lambda c, company_id=None: fake,
     )
-    assert code == 2
+    assert code == 5
     assert "Anomaly Detection" in capsys.readouterr().out
 
 
@@ -636,7 +636,7 @@ def test_check_probe_failure_does_not_crash(tmp_path, cfg, capsys, failure):
     name = "ApiError" if failure == "api500" else "Timeout"
     assert f"Anomaly detection: could not be tested ({name})" in out
     assert "All checks passed." not in out
-    assert code == 2
+    assert code == 5
 
 
 def test_newer_database_is_one_line_error(tmp_path, cfg, capsys):
@@ -922,7 +922,7 @@ def test_check_prints_source_and_explains_no_suites(tmp_path, cfg, capsys):
     fake = FakeClient(gets={"/reportsuites/collections/suites": {"content": []}})
     code = main(["check", "--config", str(cfg)], client_factory=lambda c, company_id=None: fake)
     out = capsys.readouterr().out
-    assert code == 2
+    assert code == 5
     assert "Signed in using config.json" in out
     assert "sees no report suites" in out and "Admin Console" in out
 
@@ -1693,8 +1693,44 @@ def test_suites_none_visible(cfg, capsys):
     from fakes import FakeClient
 
     fake = FakeClient(gets={"/reportsuites/collections/suites": {"content": []}})
-    assert main(["suites", "--config", str(cfg)], client_factory=lambda c: fake) == 2
+    assert main(["suites", "--config", str(cfg)], client_factory=lambda c: fake) == 5
     assert "sees no report suites" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["check", "--format", "xml"],
+        ["check", "--rsid"],
+        ["check", "--no-such-option"],
+        ["suites", "--no-such-option"],
+        ["suites", "--rsid", "rs1"],
+    ],
+    ids=[
+        "check-format",
+        "check-rsid-without-value",
+        "check-unknown",
+        "suites-unknown",
+        "suites-rsid",
+    ],
+)
+def test_a_wrong_option_of_check_or_suites_still_exits_with_2(cfg, capsys, options):
+    """2 is a usage error. The results of check and suites that are not usage errors give 5."""
+    with pytest.raises(SystemExit) as e:
+        main([*options, "--config", str(cfg)], client_factory=lambda c: pytest.fail("signed in"))
+    out, err = capsys.readouterr()
+    assert e.value.code == 2 and out == ""
+    assert err.startswith("usage: ahd ") and "error: " in err
+
+
+def test_the_exit_code_of_limited_access_is_its_own():
+    """A script must tell limited access apart from every other exit code of the tool."""
+    from ahd import cli
+
+    others = {0, 1, 2, *cli.EXIT_CODES.values(), cli.EXIT_NO_ALERTS, cli.EXIT_STOPPED}
+    others.add(cli.EXIT_PIPE_CLOSED)
+    assert cli.EXIT_LIMITED_ACCESS == 5 and cli.EXIT_LIMITED_ACCESS not in others
+    assert set(cli.ACCESS_EXIT.values()) == {0, cli.EXIT_LIMITED_ACCESS}
 
 
 def test_segments_none(cfg, capsys):
