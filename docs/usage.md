@@ -98,6 +98,8 @@ ahd check --rsid "My Suite"
 
 Without `--rsid`, it prints the login company and how many report suites the credential can see. With `--rsid`, it also counts the custom events, eVars and props and tests anomaly detection. When something is missing, it explains the fix in plain words. Run it before your first full run, and after any change in the Adobe Admin Console.
 
+It exits with 0 when every check passed. It exits with 5 when the credential sees no report suites, when access to the suite is limited, or when a check could not be run. It exits with 1 when the sign-in fails, or when another error stops the check, e.g., a network error. See [Exit codes](#exit-codes).
+
 `--rsid` and `--company` name things in Analytics. When `--rsid` matches no report suite that the credential can see, or matches the name of more than one suite, the command prints its usage and the error on stderr, and exits with 2. The same holds for a `--company` that matches no login company. This is a wrong option and not a result of the test, so `--format json` prints no JSON in this case. E.g., `ahd check --rsid nope` ends with "ahd check: error: No report suite has the ID or name 'nope'. Run ahd suites to list them."
 
 With `--format json`, the command prints one JSON object. It holds two results, because one can work while the other fails:
@@ -186,6 +188,8 @@ ahd segments --rsid "My Suite"
 | `--rsid` | For `segments` only, and required. The report suite, by ID or name. See [How IDs and names are matched](#how-ids-and-names-are-matched). |
 
 `segments` lists the segments you can use with that report suite, shared ones included.
+
+`suites` exits with 5 when the credential sees no report suites.
 
 ## run
 
@@ -566,9 +570,10 @@ ahd import backup/2026-11 --db data/other.duckdb
 |---|---|
 | 0 | Everything worked. `alerts` printed at least one alert. |
 | 1 | The command failed. The message on stderr says why. `config` exits with 1 when it finds no whole credential, and prints why on stdout. `run` also exits with 1 when the run ends "failed". `prune` also exits with 1 when you answer no, or when a run that `--run` names is not stored. `alerts` also exits with 1 when a suite has no finished run. A variable that does not go with an option also gives 1, e.g., `AA_PROFILE` or all four credential variables with `--config`. |
-| 2 | `check` found limited access, or a check could not be run. `check` or `suites` found no report suites. `check` also exits with 2 when `--rsid` or `--company` matches nothing that the credential can see, or `--rsid` matches more than one suite. Any command also exits with 2 when an option is wrong, e.g., `--change-alert 12`, or when two options do not go together, e.g., `--profile` with `--config`, and prints its usage. |
+| 2 | An option is wrong, e.g., `--change-alert 12`, or two options do not go together, e.g., `--profile` with `--config`. The command prints its usage. `check` also exits with 2 when `--rsid` or `--company` matches nothing that the credential can see, or `--rsid` matches more than one suite. |
 | 3 | `run` or `individual` finished, but some columns or requests had problems. The report's status section lists them. After a run of several suites, at least one suite ended "partial" and none failed. |
 | 4 | `alerts` found no alerts in the chosen runs. See [Exit codes of alerts](#exit-codes-of-alerts). |
+| 5 | `check` found limited access, or a check could not be run. `check` or `suites` found no report suites. Version 0.1.22 and older exited with 2 in these cases. |
 | 130 | You stopped the command with Ctrl-C. A run that `ahd run` had started is marked "failed". A pair that `ahd individual` was adding is removed. |
 | 141 | The program that reads the output closed it before the command finished, e.g., `head` in `ahd alerts --rsid my_suite \| head -1`. The command stops without a message. This holds on Windows too, also for a large output, e.g., `ahd alerts --format json`. A command that had already failed, was stopped or chose another code keeps its own code, e.g., 1, 3 or 130, and its message stays on stderr. Only the output counts. When the program that reads stderr closes it, e.g., in `ahd alerts --rsid my_suite 2>&1 >alerts.txt \| head -1`, the command does not exit with 141, and the lines that it wrote to `alerts.txt` stay there. |
 

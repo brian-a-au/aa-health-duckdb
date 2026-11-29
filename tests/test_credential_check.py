@@ -580,7 +580,7 @@ def test_check_as_json_holds_the_two_results_and_the_lines_of_the_text(monkeypat
 def test_check_as_json_keeps_the_exit_code_of_the_text_format(monkeypatch, capsys):
     _file("config.json", A)
     code, report, _err = _check(capsys, lambda creds: _suites())
-    assert code == 2 and report["ok"] is False
+    assert code == 5 and report["ok"] is False
     assert report["source"] == {"kind": "default_config", "name": "config.json"}
     assert report["details"][-1].startswith("This credential signs in but sees no report suites")
     assert report["sign_in"]["ok"] is True
@@ -598,6 +598,31 @@ def test_check_as_json_checks_a_suite(monkeypatch, capsys):
     assert code == 0 and report["ok"] is True
     assert report["details"][1].startswith("This credential sees 2 login companies. Using First")
     assert report["details"][-1] == "All checks passed."
+
+
+@pytest.mark.parametrize(
+    "probe, found",
+    [
+        (None, "No custom events, eVars or props are visible to this credential."),
+        (ApiError(403, "no", "invalid_access"), "Anomaly detection: not allowed"),
+    ],
+    ids=["no-custom-components", "no-anomaly-detection"],
+)
+def test_check_as_json_of_a_suite_with_limited_access_exits_with_5(capsys, probe, found):
+    """Limited access is a result of the check, not a wrong option, so it is not 2."""
+    _file("config.json", A)
+    if probe is None:
+        fake = fake_for("rs1", [], [])
+    else:
+        fake = _suite_with_one_event(probe)
+    code, report, _err = _check(capsys, lambda creds: fake, "--rsid", "rs1")
+    assert code == 5 and report["ok"] is False
+    assert found in report["details"]
+    assert report["product_access"] == {
+        "ok": False,
+        "code": "no_product_access",
+        "message": ACCESS_FIX,
+    }
 
 
 def test_check_as_json_reports_an_error_after_the_sign_in_in_the_details(monkeypatch, capsys):
@@ -664,7 +689,7 @@ def test_check_as_json_names_an_anomaly_test_that_adobe_answered_with_an_error(c
     _file("config.json", A)
     fake = _suite_with_one_event(ApiError(503, "busy", None))
     code, report, _err = _check(capsys, lambda creds: fake, "--rsid", "rs1")
-    assert code == 2 and report["ok"] is False
+    assert code == 5 and report["ok"] is False
     assert "Anomaly detection: could not be tested (ApiError)" in report["details"]
     assert report["product_access"] == {
         "ok": False,
@@ -682,7 +707,7 @@ def test_check_as_json_names_an_anomaly_test_without_an_answer_as_unreachable(ca
 
     fake = _suite_with_one_event(no_answer)
     code, report, _err = _check(capsys, lambda creds: fake, "--rsid", "rs1")
-    assert code == 2 and report["ok"] is False
+    assert code == 5 and report["ok"] is False
     assert report["product_access"] == {
         "ok": False,
         "code": "unreachable",
@@ -785,7 +810,7 @@ def test_check_as_json_names_a_second_sign_in_that_fails_in_the_anomaly_test(cap
         raise failure
 
     code, report, _err = _check(capsys, lambda creds: _suite_with_one_event(probe), "--rsid", "rs1")
-    assert code == 2 and report["ok"] is False
+    assert code == 5 and report["ok"] is False
     assert "Anomaly detection: could not be tested (SignInUnavailable)" in report["details"]
     assert report["product_access"] == {
         "ok": False,

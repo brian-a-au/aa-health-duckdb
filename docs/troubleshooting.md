@@ -30,7 +30,7 @@ When sign-in fails, the tool says what is wrong and what to fix. The fixes happe
 | "this credential sees no Adobe Analytics company" | The credential is not in an Analytics product profile. | In the Adobe Admin Console, add the credential's technical account to an Adobe Analytics product profile. |
 | "so this credential has no access to Adobe Analytics" | The Analytics discovery call answered HTTP 401 or 403. The credential is not in an Analytics product profile. | In the Adobe Admin Console, add the credential's technical account to an Adobe Analytics product profile. |
 | "the tool could not read the answer of the Analytics discovery call" | Analytics answered, but not in the form that the tool reads, e.g., with a page from a proxy. | Wait a little and run `ahd check` again. |
-| "This credential signs in but sees no report suites" | The product profile includes no report suites. `ahd check` and `ahd suites` exit with 2. `ahd run --all-suites` exits with 1. | Add the report suites to the product profile in the Admin Console. |
+| "This credential signs in but sees no report suites" | The product profile includes no report suites. `ahd check` and `ahd suites` exit with 5. `ahd run --all-suites` exits with 1. | Add the report suites to the product profile in the Admin Console. |
 | "did not come from Adobe's sign-in service" | Something between the computer and Adobe answered the sign-in request, e.g., a proxy or the sign-in page of a network. The credential may be fine. | Sign in to the network, e.g., the Wi-Fi of a hotel, or check the proxy settings. Then run `ahd check` again. |
 | "This credential cannot see the login company" | `--company` names a login company the credential cannot see. `ahd check` prints its usage with the message and exits with 2. The other commands exit with 1. | Use one of the companies the message lists. |
 
@@ -45,7 +45,7 @@ In both cases, wait a few minutes and try again. Between the tries, the tool wai
 
 ## Limited access
 
-`ahd check --rsid <suite>` exits with 2 when access is limited:
+`ahd check --rsid <suite>` exits with 5 when access is limited, or when a check could not be run:
 
 - **"No custom events, eVars or props are visible"** means the product profile hides them. Add the report suite's metrics and dimensions to the product profile.
 - **"Anomaly detection: not allowed"** means the product profile lacks the Report Suite Tools item "Anomaly Detection". Runs still work, but the report has no expected values and no anomaly flags.

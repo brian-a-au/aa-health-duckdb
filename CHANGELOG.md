@@ -20,6 +20,12 @@ This release makes the tool follow Levels 1 and 2 of the Adobe credentials stand
 **Changes to `ahd check`**
 
 - When `--rsid` matches no report suite that the credential can see, or matches the name of more than one suite, `ahd check` now prints its usage and the error on stderr and exits with 2. It exited with 1 before. The same holds for a `--company` that matches no login company. `ahd check --format json` prints no JSON in these cases. The other commands still exit with 1 for such a name.
+- `ahd check` and `ahd suites` now exit with 5, not 2, for a result that is not a wrong option. This changes the exit code of version 0.1.22 in these cases:
+  - `ahd check` found limited access, e.g., a suite without custom events, eVars or props, or a suite where the credential may not use anomaly detection.
+  - `ahd check` could not run a check, e.g., the test of anomaly detection.
+  - `ahd check` or `ahd suites` found no report suites.
+
+  Exit code 2 now means only a wrong option, in every command. So a script that runs `ahd check --rsid` with a name can tell limited access from a name that matches no suite. If a script tests for 2 after `ahd check` or `ahd suites`, make it test for 5 instead, or for any code that is not 0. The codes in the JSON of `ahd check`, e.g., `no_product_access`, stay the same, and `ok` is still true only when the exit code is 0.
 - When Adobe's sign-in service answers HTTP 429 or a 5xx status 3 times, the message now says "The cause can be at Adobe, so the credential may be right. Wait a few minutes and try again." It gives Adobe's own message too, when Adobe sent one. It said before that this was a problem at Adobe and not with the credential. The exit code stays 1 for every command that signs in.
 - The fix that `ahd check --rsid` prints for a suite without custom components, or without anomaly detection, now names an Adobe Analytics product profile, not only a product profile.
 - The error text of an Analytics answer now holds at most 200 characters of Adobe's own text, in every command. Before the text is cut, the token is replaced with `****` and the client ID is masked.
