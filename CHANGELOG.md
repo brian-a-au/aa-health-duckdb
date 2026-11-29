@@ -10,6 +10,10 @@ This release makes the tool follow Levels 1 and 2 of the Adobe credentials stand
 
 - `ahd config` shows which credential the tool finds and where it comes from. It makes no call to Adobe. It shows the organization ID, the scopes, and the client ID with only its first 4 and last 4 characters, e.g., `1a2b****9y0z`. A secret that is set shows as `****`. It also lists each source that is not used, each problem and each notice. `--format json` prints the same as JSON for a program.
 - `ahd check --format json` prints the result as JSON. It holds one result for the sign-in and one for the call to Analytics that finds the login company, each with a code, e.g., `bad_secret`. `ok` is true only when the exit code is 0. When a later check fails, e.g., the credential sees no report suites, the result for Analytics has `ok` false and says why. When Adobe's sign-in service answers with a temporary error, e.g., HTTP 503, the code is `unreachable`. The text output of `ahd check` does not change.
+- In the JSON of `ahd check`, the result for Analytics has these codes when it fails:
+  - `no_product_access` when the credential sees too little, and when Analytics answers HTTP 401 or 403.
+  - `product_check_failed` when Analytics answers with another error, e.g., HTTP 503 after 3 tries or an answer that the tool cannot read. The message names the HTTP status, or says that the tool could not read the answer.
+  - `unreachable` only when no answer came, e.g., after a network error or a timeout.
 
 **More ways to give the credential**
 
@@ -26,10 +30,12 @@ This release makes the tool follow Levels 1 and 2 of the Adobe credentials stand
 - On macOS and Linux, a command now prints one warning on stderr when other users of the computer can read the profile, the config file or the `.env` file that it read. Make the file private, e.g., with `chmod 600 config.json`.
 - A profile name may now have 64 characters at most. A longer name worked before and is now refused, so rename a profile folder with a longer name.
 - The message for a credential that sees no Analytics company now names the fix in one sentence: add the technical account to an Adobe Analytics product profile.
+- When the Analytics discovery call answers HTTP 401 or 403, the message now says that the credential has no access to Adobe Analytics, and names the same fix. It said before to wait a little and try again.
+- When the Analytics discovery call answers with a page that the tool cannot read, the message now says so. It named only HTTP 200 before.
 
 **For contributors**
 
-- The tests now run the shared cases of the standard, in `tests/standard_cases`. `known-differences.json` lists the rules of Level 3 that the tool does not follow until 0.2.0.
+- The tests now run the shared cases of the standard, in `tests/standard_cases`. `known-differences.json` lists the rules of Level 3 that the tool does not follow until 0.2.0. The cases are a copy of the final version 1, which the standard changed on 2026-11-29 before any tool made a release with it.
 - The tests no longer read the variables `ORG_ID`, `CLIENT_ID`, `SECRET` and `SCOPES` of your shell, or a `config.json` or `.env` file in your clone.
 
 ## 0.1.22 (2026-11-26)

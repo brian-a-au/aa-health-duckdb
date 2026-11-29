@@ -12,7 +12,7 @@ from fakes import ApiError, FakeClient, fake_for
 
 from ahd import config
 from ahd.api.auth import AFTER_TOKEN, WRONG_SECRET, SignInError, failed_step
-from ahd.cli import main
+from ahd.cli import ACCESS_FIX, main
 from ahd.config import (
     NO_CREDENTIAL,
     Credentials,
@@ -564,9 +564,130 @@ def test_check_as_json_reports_an_error_after_the_sign_in_in_the_details(monkeyp
     assert report["sign_in"]["ok"] is True
     assert report["product_access"] == {
         "ok": False,
-        "code": "unreachable",
+        "code": "product_check_failed",
         "message": "Adobe API error 500: down",
     }
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (ApiError(403, "forbidden", None), "no_product_access"),
+        (ApiError(401, "expired", None), "no_product_access"),
+        (ApiError(404, "gone", None), "product_check_failed"),
+        (ApiError(200, "not JSON", "invalid_response"), "product_check_failed"),
+    ],
+)
+def test_check_as_json_names_an_answer_of_a_later_check_by_its_status(capsys, error, code):
+    _file("config.json", A)
+    fake = FakeClient(gets={"/reportsuites/collections/suites": error})
+    exit_code, report, _err = _check(capsys, lambda creds: fake)
+    assert exit_code == 1 and report["ok"] is False and report["sign_in"]["ok"] is True
+    access = report["product_access"]
+    assert access["ok"] is False and access["code"] == code
+    assert access["message"].startswith(f"Adobe API error {error.status}")
+    if code == "no_product_access":
+        assert access["message"].endswith(ACCESS_FIX)
+
+
+def test_check_as_json_names_a_network_error_of_a_later_check_as_unreachable(capsys):
+    _file("config.json", A)
+
+    def no_answer(params):
+        raise requests.ConnectionError("https://example.invalid/x")
+
+    fake = FakeClient(gets={"/reportsuites/collections/suites": no_answer})
+    _code, report, _err = _check(capsys, lambda creds: fake)
+    assert report["product_access"] == {
+        "ok": False,
+        "code": "unreachable",
+        "message": "the request failed with a network error (ConnectionError).",
+    }
+
+
+def _suite_with_one_event(probe):
+    metrics = [{"id": "metrics/event1", "name": "Event 1"}]
+    return fake_for("rs1", metrics, [], posts=[(lambda body: True, probe)])
+
+
+def test_check_as_json_names_an_anomaly_test_that_adobe_answered_with_an_error(capsys):
+    _file("config.json", A)
+    fake = _suite_with_one_event(ApiError(503, "busy", None))
+    code, report, _err = _check(capsys, lambda creds: fake, "--rsid", "rs1")
+    assert code == 2 and report["ok"] is False
+    assert "Anomaly detection: could not be tested (ApiError)" in report["details"]
+    assert report["product_access"] == {
+        "ok": False,
+        "code": "product_check_failed",
+        "message": "Anomaly detection could not be tested, because Analytics answered HTTP "
+        "503. Not every check could be run. Wait a little and run this check again.",
+    }
+
+
+def test_check_as_json_names_an_anomaly_test_without_an_answer_as_unreachable(capsys):
+    _file("config.json", A)
+
+    def no_answer(body):
+        raise requests.Timeout("https://example.invalid/x")
+
+    fake = _suite_with_one_event(no_answer)
+    code, report, _err = _check(capsys, lambda creds: fake, "--rsid", "rs1")
+    assert code == 2 and report["ok"] is False
+    assert report["product_access"] == {
+        "ok": False,
+        "code": "unreachable",
+        "message": "Not every check could be run. Wait a little and run this check again.",
+    }
+
+
+class _Answer:
+    def __init__(self, status, body):
+        self.status_code = status
+        self.headers = None
+        self._body = body
+
+    def json(self):
+        if self._body is None:
+            raise ValueError("not JSON")
+        return self._body
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "code", "text"),
+    [
+        (401, {"error": "x"}, "no_product_access", "Adobe Analytics product profile"),
+        (403, {"error": "x"}, "no_product_access", "Adobe Analytics product profile"),
+        (404, {"error": "x"}, "product_check_failed", "answered HTTP 404."),
+        (429, {"error": "x"}, "product_check_failed", "answered HTTP 429 3 times"),
+        (503, None, "product_check_failed", "answered HTTP 503 3 times"),
+        (200, None, "product_check_failed", "could not read the answer"),
+        (200, [1], "product_check_failed", "could not read the answer"),
+        (200, {"imsOrgs": []}, "no_product_access", "sees no Adobe Analytics company"),
+    ],
+)
+def test_check_as_json_names_each_answer_of_the_discovery_call(
+    monkeypatch, capsys, status, body, code, text
+):
+    from ahd.api import auth
+
+    _file("config.json", A)
+    monkeypatch.setattr(auth, "_sleep", lambda seconds: None)
+
+    class Session:
+        def post(self, url, data=None, timeout=None):
+            return _Answer(200, {"access_token": "stub-token", "expires_in": 86399})
+
+        def get(self, url, headers=None, timeout=None):
+            return _Answer(status, body)
+
+    def factory(creds):
+        auth.sign_in(Session(), creds)
+
+    exit_code, report, _err = _check(capsys, factory)
+    assert exit_code == 1 and report["ok"] is False
+    assert report["sign_in"] == {"ok": True, "code": None, "message": None}
+    access = report["product_access"]
+    assert access["ok"] is False and access["code"] == code and text in access["message"]
 
 
 def test_check_as_json_names_a_wrong_secret_without_any_part_of_it(monkeypatch, capsys):

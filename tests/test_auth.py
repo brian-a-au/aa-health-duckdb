@@ -3,6 +3,7 @@ import pytest
 from ahd.api.auth import (
     DISCOVERY_URL,
     IMS_TOKEN_URL,
+    NO_ACCESS,
     NO_COMPANY,
     NOT_FROM_ADOBE,
     RETRY_AFTER_CAP,
@@ -309,9 +310,33 @@ def test_org_without_companies_is_product_profile():
     assert _fails(Session(GOOD_TOKEN, orgs(org(companies=())))) == NO_COMPANY
 
 
-@pytest.mark.parametrize("discovery", [(403, {"error": "x"}), (200, None), (200, [1])])
-def test_discovery_failure(discovery):
-    assert "discovery call answered" in _fails(Session(GOOD_TOKEN, discovery))
+def _error(session):
+    with pytest.raises(SignInError) as e:
+        sign_in(session, CREDS)
+    assert CREDS.secret not in str(e.value) and "TOKEN-1" not in str(e.value)
+    return e.value
+
+
+@pytest.mark.parametrize("status", [400, 404, 409])
+def test_another_4xx_of_discovery_is_a_failed_product_check_that_names_the_status(status):
+    error = _error(Session(GOOD_TOKEN, (status, {"error": "x"})))
+    assert (error.code, error.step) == ("product_check_failed", "product_access")
+    assert f"discovery call answered HTTP {status}." in str(error)
+
+
+@pytest.mark.parametrize("body", [None, [1], "text"], ids=["not JSON", "a list", "a string"])
+def test_a_discovery_answer_that_cannot_be_read_is_a_failed_product_check(body):
+    error = _error(Session(GOOD_TOKEN, (200, body)))
+    assert (error.code, error.step) == ("product_check_failed", "product_access")
+    assert "could not read the answer of the Analytics discovery call" in str(error)
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_401_and_403_of_discovery_mean_no_access_to_analytics(status):
+    error = _error(Session(GOOD_TOKEN, (status, {"error": "x"})))
+    assert (error.code, error.step) == ("no_product_access", "product_access")
+    assert str(error) == NO_ACCESS.format(status=status)
+    assert "Adobe Analytics product profile" in str(error)
 
 
 class ScriptedDiscovery(Session):
@@ -366,14 +391,23 @@ def test_a_lasting_discovery_server_error_says_it_is_temporary(waits):
     text = str(e.value)
     assert "discovery call answered HTTP 503 3 times" in text
     assert "This is a problem at Adobe, not with the credential" in text
+    assert (e.value.code, e.value.step) == ("product_check_failed", "product_access")
     assert "secret-xyz" not in text and "TOKEN-1" not in text and "https" not in text
     assert len(_gets(s)) == SIGN_IN_TRIES and len(waits) == SIGN_IN_TRIES - 1
 
 
-def test_a_discovery_error_that_is_not_temporary_is_not_tried_again(waits):
-    s = ScriptedDiscovery((403, {"error": "x"}))
-    assert "discovery call answered HTTP 403" in _fails(s)
+@pytest.mark.parametrize("status", [403, 404])
+def test_a_discovery_error_that_is_not_temporary_is_not_tried_again(waits, status):
+    s = ScriptedDiscovery((status, {"error": "x"}))
+    assert f"discovery call answered HTTP {status}" in _fails(s)
     assert len(_gets(s)) == 1 and waits == []
+
+
+def test_a_lasting_rate_limit_of_discovery_is_a_failed_product_check(waits):
+    s = ScriptedDiscovery(*[(429, None)] * SIGN_IN_TRIES)
+    error = _error(s)
+    assert (error.code, error.step) == ("product_check_failed", "product_access")
+    assert "discovery call answered HTTP 429 3 times" in str(error)
 
 
 def test_a_wait_that_is_cut_short_ends_the_tries(waits):

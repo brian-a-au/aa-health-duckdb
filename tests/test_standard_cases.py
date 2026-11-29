@@ -15,6 +15,10 @@ How the words of a case map to ahd:
 - A case with no command runs find(), the lookup that every command uses.
 - A case that makes a profile, or that starts a child process, is skipped. ahd only reads
   profiles and starts no child process.
+- A case with until_rule is skipped when ahd meets that Level 3 rule, i.e., when
+  known-differences.json does not list the rule. Such a case tests a notice that ahd has no
+  reason to print.
+- The product answers are the answers of the discovery call, which finds the login company.
 """
 
 import json
@@ -37,8 +41,8 @@ FIELDS = ("org_id", "client_id", "secret", "scopes")
 FIXTURES = json.loads((CASES / "fixtures.json").read_text(encoding="utf-8"))["credentials"]
 KNOWN = json.loads((ROOT / "known-differences.json").read_text(encoding="utf-8"))
 EXPECTED_TO_FAIL = {case for d in KNOWN["differences"] for case in d.get("cases", [])}
-# A secret that shares no 4 characters in a row with the secrets of the cases.
-OTHER_SECRET = "QQQQQQQQQQQQQQQQ"
+# The Level 3 rules that ahd does not meet yet.
+NOT_MET = {d["rule"] for d in KNOWN["differences"] if d["rule"].startswith("L3.")}
 
 
 def _all_cases() -> list[dict]:
@@ -53,9 +57,16 @@ def _all_cases() -> list[dict]:
 ALL = _all_cases()
 
 
+def _met(case: dict) -> bool:
+    """True when the case tests the notice of a Level 3 rule that ahd already meets."""
+    return "until_rule" in case and case["until_rule"] not in NOT_MET
+
+
 def _applies(case: dict) -> bool:
     given = case["given"]
     if PRODUCT not in case.get("products", [PRODUCT]) or TOOL not in case.get("tools", [TOOL]):
+        return False
+    if _met(case):
         return False
     # ahd makes no profile and starts no child process.
     return given.get("action") != "create_profile" and given.get("command") != "run_child"
@@ -123,10 +134,12 @@ class Built:
         self.options: list[str] = []
         self.profile: str | None = None
         self.config: Path | None = None
+        # The secrets of the sources, which the output must not show.
+        self.secrets: list[str] = []
 
 
-def build(case: dict, tmp_path: Path, monkeypatch, secret: str | None = None) -> Built:
-    """Make the sources of the case. secret replaces the secret of every source."""
+def build(case: dict, tmp_path: Path, monkeypatch) -> Built:
+    """Make the sources of the case."""
     work = tmp_path / "parent" / "work"
     work.mkdir(parents=True, exist_ok=True)
     monkeypatch.chdir(work)
@@ -136,10 +149,11 @@ def build(case: dict, tmp_path: Path, monkeypatch, secret: str | None = None) ->
         sources = {"environment": {"credential": "A"}}
     if "secret" in case["given"]:
         sources = {"environment": {"credential": "A", "override": case["given"]}}
+    for name, value in case["given"].get("variables", {}).items():
+        monkeypatch.setenv(name, value)
     for kind, source in sources.items():
-        source = dict(source)
-        if secret is not None and "credential" in source and "secret" in _values(source):
-            source["override"] = {**source.get("override", {}), "secret": secret}
+        if "secret" in _values(source):
+            built.secrets.append(_values(source)["secret"])
         if kind in ("flag_profile", "profile_variable", "profile_variable_target"):
             if "credential" in source:
                 _write_json(profile_dir(source["name"]) / "config.json", source)
@@ -208,15 +222,10 @@ def _run(capsys, argv: list[str]) -> tuple[int, str, str]:
     return code, out, err
 
 
-def _leaks(secret: str, shown: str, baseline: str) -> list[str]:
-    """The runs of 4 characters of the secret that the output shows.
-
-    The secrets of the cases hold words such as "secret", which the output also holds for
-    another reason, e.g., in the key secret_set. So a run of 4 characters counts only when
-    the same command with another secret does not show it.
-    """
-    runs = {secret[i : i + 4] for i in range(len(secret) - 3)}
-    return sorted(r for r in runs if r in shown and r not in baseline)
+def _leaks(secrets: list[str], shown: str) -> list[str]:
+    """The runs of 4 characters of the secrets that the output shows."""
+    runs = {secret[i : i + 4] for secret in secrets for i in range(len(secret) - 3)}
+    return sorted(r for r in runs if r in shown)
 
 
 def check_config(case: dict, built: Built, capsys) -> str:
@@ -270,6 +279,10 @@ def check_config(case: dict, built: Built, capsys) -> str:
     return out + err + text + text_err
 
 
+# A body that is not JSON, e.g., an HTML page from a proxy.
+NOT_JSON = object()
+
+
 class Answer:
     def __init__(self, status: int, body) -> None:
         self.status_code = status
@@ -277,7 +290,26 @@ class Answer:
         self._body = body
 
     def json(self):
+        if self._body is NOT_JSON:
+            raise ValueError("not JSON")
         return self._body
+
+
+def _discovery(answer: str | None) -> Answer:
+    """The answer of the discovery call for a product answer of a case."""
+    if answer == "has_access":
+        company = {"globalCompanyId": "testco", "companyName": "Test"}
+        return Answer(
+            200, {"imsOrgs": [{"imsOrgId": FIXTURES["A"]["org_id"], "companies": [company]}]}
+        )
+    statuses = {"forbidden": 403, "rate_limited": 429, "server_error": 503}
+    if answer in statuses:
+        return Answer(statuses[answer], {"error_code": str(statuses[answer]), "message": "stub"})
+    if answer == "unreadable":
+        return Answer(200, NOT_JSON)
+    # A case with no product answer stops before the product step.
+    assert answer in ("no_access", None), f"The adapter does not know the product answer {answer}"
+    return Answer(200, {"imsOrgs": []})
 
 
 class StubSession:
@@ -298,11 +330,7 @@ class StubSession:
         answer = self.case["given"].get("product_answer")
         if answer == "connection_error":
             raise requests.ConnectionError("no network")
-        orgs = []
-        if answer == "has_access":
-            company = {"globalCompanyId": "testco", "companyName": "Test"}
-            orgs = [{"imsOrgId": FIXTURES["A"]["org_id"], "companies": [company]}]
-        return Answer(200, {"imsOrgs": orgs})
+        return _discovery(answer)
 
     def request(self, method, url, **kwargs):
         return Answer(200, {"content": [{"rsid": "r", "name": "R"}], "lastPage": True})
@@ -366,12 +394,7 @@ def check(case: dict, tmp_path: Path, monkeypatch, capsys) -> None:
     else:
         shown = check_live(case, capsys, monkeypatch)
     if expect.get("output_excludes_secret"):
-        other = build(case, tmp_path / "other", monkeypatch, OTHER_SECRET)
-        if command == "config_check":
-            baseline = check_config({**case, "expect": {}}, other, capsys)
-        else:
-            baseline = check_live({**case, "expect": {}}, capsys, monkeypatch)
-        assert _leaks(FIXTURES["A"]["secret"], shown, baseline) == []
+        assert built.secrets and _leaks(built.secrets, shown) == []
 
 
 @pytest.mark.parametrize("case", [c for c in ALL if _applies(c)], ids=lambda c: c["id"])
@@ -405,10 +428,15 @@ def test_every_case_that_is_skipped_has_a_rule_that_is_listed_as_not_applicable(
         c
         for c in ALL
         if not _applies(c)
+        and not _met(c)
         and PRODUCT in c.get("products", [PRODUCT])
         and TOOL in c.get("tools", [TOOL])
     ]
     assert skipped and {c["rule"] for c in skipped} <= listed
+    by_id = {c["id"]: c for c in ALL}
+    for entry in KNOWN["not_applicable"]:
+        for case in entry.get("cases", []):
+            assert by_id[case]["rule"] == entry["rule"] and not _applies(by_id[case]), case
 
 
 def test_the_copy_of_the_cases_is_whole():
