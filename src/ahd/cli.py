@@ -683,8 +683,10 @@ def _check_json(args: argparse.Namespace, factory: Callable[..., Any]) -> int:
     after the sign-in. The exit code is that of the text format, and "ok" is true only when the
     exit code is 0. When a later check fails, the product access result says so:
 
-    - no_product_access when the credential sees too little, e.g., no report suites
-    - unreachable when a check could not be run or Adobe answered with an error
+    - no_product_access when the credential sees too little, e.g., no report suites, or when
+      Analytics answered HTTP 401 or 403
+    - product_check_failed when Analytics answered with another error, see _product_code
+    - unreachable when no answer came, e.g., after a network error
     """
     creds = _credentials(args)
     lines: list[str] = []
@@ -707,18 +709,37 @@ def _check_json(args: argparse.Namespace, factory: Callable[..., Any]) -> int:
         steps = {SIGN_IN: _step(True), PRODUCT_ACCESS: _step(True)}
         out = io.StringIO()
         access = ACCESS_UNTESTED
+        # The error that stopped the checks, or the error of a check that could not run.
+        errors: list[BaseException] = []
+        stopped = False
         try:
             with redirect_stdout(out):
-                access = _access(args, client)
+                access = _access(args, client, errors)
         except (ConfigError, ApiError, SignInError, requests.RequestException) as e:
             out.write(f"Error: {_error_text(e)}\n")
+            errors.append(e)
+            stopped = True
         else:
             code = ACCESS_EXIT[access]
         lines += out.getvalue().splitlines()
         if access != ACCESS_OK:
             # The last line says what is wrong: the fix, or the error.
-            failed_code = "no_product_access" if access == ACCESS_MISSING else "unreachable"
-            steps[PRODUCT_ACCESS] = _step(False, failed_code, lines[-1].removeprefix("Error: "))
+            message = lines[-1].removeprefix("Error: ")
+            if access == ACCESS_MISSING:
+                failed_code = "no_product_access"
+            else:
+                # The checks stopped at an error, or a check could not run and left an error.
+                error = errors[-1]
+                failed_code = _product_code(error)
+                if not stopped and isinstance(error, ApiError):
+                    # The line of the anomaly test names only the type of the error.
+                    message = (
+                        "Anomaly detection could not be tested, because Analytics answered HTTP "
+                        f"{error.status}. {message}"
+                    )
+                if failed_code == "no_product_access":
+                    message = f"{message} {ACCESS_FIX}"
+            steps[PRODUCT_ACCESS] = _step(False, failed_code, message)
     report = {
         "schema": "adobe-credentials/v1/live-test",
         "tool": DIST_NAME,
@@ -746,13 +767,31 @@ ACCESS_UNTESTED = "untested"
 ACCESS_EXIT = {ACCESS_OK: 0, ACCESS_MISSING: 2, ACCESS_UNTESTED: 2}
 
 
+def _product_code(error: BaseException) -> str:
+    """The code of the product access result for an error of a check after the sign-in.
+
+    An answer of Analytics with HTTP 401 or 403 means that the credential has no access. Any
+    other error answer, e.g., HTTP 503 after the tries of the client or an answer that the tool
+    could not read, shows neither access nor missing access. Without an answer, e.g., after a
+    network error, Analytics was not reached.
+    """
+    if isinstance(error, ApiError):
+        return "no_product_access" if error.status in (401, 403) else "product_check_failed"
+    return "unreachable"
+
+
 def _check_access(args: argparse.Namespace, client: Any) -> int:
     """The exit code of ahd check after the sign-in."""
     return ACCESS_EXIT[_access(args, client)]
 
 
-def _access(args: argparse.Namespace, client: Any) -> str:
-    """What the credential can see, after the sign-in. Prints one line for each finding."""
+def _access(
+    args: argparse.Namespace, client: Any, errors: list[BaseException] | None = None
+) -> str:
+    """What the credential can see, after the sign-in. Prints one line for each finding.
+
+    errors gets the error of each check that could not run.
+    """
     if args.rsid:
         args.rsid = resolve_suite(client, args.rsid)
     if not args.rsid:
@@ -783,6 +822,8 @@ def _access(args: argparse.Namespace, client: Any) -> str:
             # Only the exception type: messages can carry URLs.
             print(f"Anomaly detection: could not be tested ({type(e).__name__})")
             untested = True
+            if errors is not None:
+                errors.append(e)
         else:
             print(f"Anomaly detection: {'allowed' if allowed else 'not allowed'}")
             if not allowed:

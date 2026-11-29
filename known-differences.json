@@ -5,11 +5,19 @@
   "not_applicable": [
     {
       "rule": "L1.1",
-      "reason": "Only the part about a worker or a child process, case mask-009. ahd starts no child process and passes the credential to no other program. The rest of the rule applies and is met."
+      "reason": "Only the part about a worker or a child process, case mask-009. ahd starts no child process and passes the credential to no other program. The rest of the rule applies and is met.",
+      "cases": [
+        "mask-009"
+      ]
     },
     {
       "rule": "L1.3",
-      "reason": "Only the part about files and folders that a tool writes, cases perm-001, perm-002 and perm-003. ahd only reads profiles and config files and writes no credential. The warning for a file that others can read applies and is met."
+      "reason": "Only the part about files and folders that a tool writes, cases perm-001, perm-002 and perm-003. ahd only reads profiles and config files and writes no credential. The warning for a file that others can read applies and is met.",
+      "cases": [
+        "perm-001",
+        "perm-002",
+        "perm-003"
+      ]
     }
   ],
   "differences": [

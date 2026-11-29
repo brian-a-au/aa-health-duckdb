@@ -77,6 +77,17 @@ NO_COMPANY = (
     "Console, add the credential's technical account to an Adobe Analytics product profile, "
     "under API credentials. Changes can take a while to reach Analytics."
 )
+# For HTTP 401 or 403 from the discovery call. {status} is the HTTP status.
+NO_ACCESS = (
+    "Sign-in worked, but the Analytics discovery call answered HTTP {status}, so this credential "
+    "has no access to Adobe Analytics. In the Adobe Admin Console, add the credential's "
+    "technical account to an Adobe Analytics product profile, under API credentials. Changes "
+    "can take a while to reach Analytics."
+)
+NOT_READABLE = (
+    "Sign-in worked, but the tool could not read the answer of the Analytics discovery call. "
+    "Wait a little and try again."
+)
 NOT_FROM_ADOBE = (
     "Sign-in failed: the answer to the sign-in request did not come from Adobe's sign-in "
     "service. It may come from a proxy or from the sign-in page of a network, e.g., the Wi-Fi of "
@@ -302,21 +313,29 @@ def find_company(
         )
     )
     body = _json(resp)
+    # Analytics answered, so a failure here is product_check_failed or no_product_access. A
+    # network error, which is unreachable, is raised by _tried.
     if _is_temporary(resp.status_code):
         raise SignInUnavailable(
             f"Sign-in worked, but the Analytics discovery call answered HTTP {resp.status_code} "
             f"{SIGN_IN_TRIES} times. This is a problem at Adobe, not with the credential. Wait a "
             "little and try again.",
-            "unreachable",
+            "product_check_failed",
             PRODUCT_ACCESS,
         )
-    if resp.status_code != 200 or not isinstance(body, dict):
+    if resp.status_code in (401, 403):
+        raise SignInError(
+            NO_ACCESS.format(status=resp.status_code), "no_product_access", PRODUCT_ACCESS
+        )
+    if resp.status_code != 200:
         raise SignInError(
             f"Sign-in worked, but the Analytics discovery call answered HTTP {resp.status_code}. "
             "Wait a little and try again.",
-            "unreachable",
+            "product_check_failed",
             PRODUCT_ACCESS,
         )
+    if not isinstance(body, dict):
+        raise SignInError(NOT_READABLE, "product_check_failed", PRODUCT_ACCESS)
     orgs = [o for o in _list(body.get("imsOrgs")) if isinstance(o, dict)]
     if not orgs:
         missing = _missing_scopes(creds.scopes)
