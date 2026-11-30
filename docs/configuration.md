@@ -79,7 +79,7 @@ Until then, the tool keeps its order. When the new order would give another resu
 |---|---|---|
 | `plain_variables_not_used` | `ORG_ID`, `CLIENT_ID`, `SECRET` and `SCOPES` are all set, and the tool uses `./config.json`. From 0.2.0, it uses the variables. | Unset the variables, or remove the file. |
 | `variable_forms_differ` | A variable is set with and without `AHD_` in front, e.g., `AHD_SECRET` and `SECRET`, with different values. The tool uses the `AHD_` name. From 0.2.0, it stops. | Set both to the same value, or unset one. |
-| `mixed_sources` | Some of the `AHD_` variables are set, and the other keys come from a config file. From 0.2.0, the tool stops. | Set all four variables, or none. |
+| `mixed_sources` | Some of the `AHD_` variables are set, and the other keys come from a config file. Each variable takes the place of the same key in the file. With `./config.json`, from 0.2.0 the tool stops. With `--config`, from 0.2.0 the tool uses the file alone and does not read the variables, so it stops only when the file lacks a key. | Without `--config`, set all four variables, or none. With `--config`, unset the `AHD_` variables and put all four keys in the file. With `--config`, all four variables stop the command. |
 | `partial_source_skipped` | Some of the plain variables are set, or the `.env` file holds some of the four names. The tool does not read them. From 0.2.0, it stops. | Set all four, or none. |
 | `dotenv_and_config_differ` | The `.env` file and `./config.json` hold different credentials. The tool uses `config.json`. From 0.2.0, it uses the `.env` file. | Keep one of the two files. |
 

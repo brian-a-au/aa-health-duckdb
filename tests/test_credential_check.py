@@ -249,6 +249,29 @@ def test_some_ahd_variables_over_a_config_file_give_a_notice(monkeypatch):
     assert find(None).error.code == "partial_source"
 
 
+def test_the_fix_for_mixed_sources_with_the_config_option_is_to_unset_the_variables(
+    monkeypatch, capsys
+):
+    """docs/configuration.md gives these fixes for mixed_sources. With --config, all four
+    AHD_ variables stop the command, so the fix is to unset them. Without --config, all four
+    variables replace ./config.json."""
+    path = _file("given.json", B)
+    _set(monkeypatch, A, "AHD_", leave_out=("secret", "scopes"))
+    assert main(["config", "--config", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "Notice (mixed_sources)" in out and "AHD_ORG_ID, AHD_CLIENT_ID" in out
+    _set(monkeypatch, A, "AHD_")
+    assert main(["config", "--config", str(path)]) == 1
+    assert "Use --config or the four variables" in capsys.readouterr().out
+    _file("config.json", B)
+    look = find(None)
+    assert _values(look.credentials) == A and _codes(look) == []
+    for key in FIELDS:
+        monkeypatch.delenv(f"AHD_{key.upper()}")
+    look = find(path)
+    assert _values(look.credentials) == B and _codes(look) == []
+
+
 def test_the_config_option_gets_no_notice_for_the_plain_variables_or_dotenv(monkeypatch):
     path = _file("given.json", A)
     _set(monkeypatch, B)
