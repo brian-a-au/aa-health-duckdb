@@ -1882,10 +1882,9 @@ def test_a_company_name_that_two_companies_have_gives_a_warning_and_the_same_res
     discovery = {"imsOrgs": [{"imsOrgId": CONFIG["org_id"], "companies": twins}]}
 
     class Answer:
-        headers: dict = {}
-
         def __init__(self, body):
             self.status_code = 200
+            self.headers = {}
             self.body = body
 
         def json(self):

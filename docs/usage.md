@@ -68,7 +68,7 @@ A segment ID that is not in the list still works. The tool uses the text as it i
 
 When nothing matches a dimension or metric, the tool suggests an ID such as `evar1`, or the name shown in Analysis Workspace.
 
-`--company` takes a global company ID or a name. Both match in any case, and spaces before or after the text are ignored. If two login companies match, the tool uses the first one that Adobe lists. If none matches, the command stops. `ahd check` then prints its usage and exits with 2. The other commands exit with 1.
+`--company` takes a global company ID or a name. Both match in any case, and spaces before or after the text are ignored. If two login companies match, the tool uses the first one that Adobe lists. It then prints one line on stderr that starts with "Warning: --company" and names how many matched and which one it used. Give the global company ID to choose another. From 0.2.0, a name that matches more than one company stops the command, as a name that matches none does. If none matches, the command stops. `ahd check` then prints its usage and exits with 2. The other commands exit with 1.
 
 With several `--rsid` options, `ahd run` matches each one before it checks any suite. If one does not match, the command stops and checks no suite. A suite that you give twice, e.g., once by ID and once by name, is checked once.
 

@@ -1010,7 +1010,8 @@ def test_check_names_the_status_of_a_sign_in_failure_that_the_tool_has_no_name_f
     )
     code = main(["check"], client_factory=factory)
     out, err = capsys.readouterr()
-    assert code == 1 and out == "" and err == (
+    assert code == 1 and out == ""
+    assert err == (
         "Error: Sign-in failed: Adobe answered HTTP 400, error unauthorized_client. Check the "
         "credential in the Adobe Developer Console, then try again.\n"
     )
