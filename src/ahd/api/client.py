@@ -191,6 +191,7 @@ class AdobeClient:
         companies: int = 1,
         pacer: Pacer | None = None,
         stop: threading.Event | None = None,
+        company_matches: int = 1,
     ):
         self._session = session
         self._pacer = pacer
@@ -209,6 +210,8 @@ class AdobeClient:
         self.company_id = company_id
         self.company_name = company_name
         self.companies = companies
+        # How many login companies match the --company option. The first one is used.
+        self.company_matches = company_matches
         self._relogin = relogin
         self._sleep = sleep or self._stop.wait
 
@@ -246,6 +249,7 @@ class AdobeClient:
             relogin,
             company_name=first.company_name,
             companies=first.companies,
+            company_matches=first.matches,
             pacer=Pacer(sleep=stop.wait, stop=stop),
             stop=stop,
         )

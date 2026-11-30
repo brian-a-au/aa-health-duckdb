@@ -116,7 +116,7 @@ class SignInError(Exception):
     code is the name of the failure in the Adobe credentials standard, e.g., bad_secret, and
     step is the step that failed. adobe_text is the error description of the answer for a
     failure that the tool cannot name. It is cut short and holds no secret. Only the JSON of
-    ahd check shows it.
+    ahd check shows it, after status, the HTTP status of that answer.
     """
 
     def __init__(
@@ -125,11 +125,13 @@ class SignInError(Exception):
         code: str = "sign_in_failed",
         step: str = SIGN_IN,
         adobe_text: str = "",
+        status: int | None = None,
     ):
         super().__init__(message)
         self.code = code
         self.step = step
         self.adobe_text = adobe_text
+        self.status = status
 
 
 class SignInUnavailable(SignInError):
@@ -144,6 +146,8 @@ class SignIn:
     # How many login companies the credential can see. With more than one, the caller can
     # say which one was used.
     companies: int = 1
+    # How many login companies match the --company option. The first one is used.
+    matches: int = 1
 
 
 def _json(resp: Any) -> Any:
@@ -291,6 +295,7 @@ def get_token(session: Any, creds: Credentials, wait: Wait | None = None) -> str
         f"Sign-in failed: Adobe answered HTTP {resp.status_code}{code}. Check the credential in "
         "the Adobe Developer Console, then try again.",
         adobe_text=_adobe_text(desc, creds),
+        status=resp.status_code,
     )
 
 
@@ -306,8 +311,9 @@ def header_for(token: str, creds: Credentials, company_id: str) -> dict:
 
 def find_company(
     session: Any, token: str, creds: Credentials, company_id: str | None
-) -> tuple[str, str, int]:
-    """The chosen login company as (global company ID, name, how many the credential sees)."""
+) -> tuple[str, str, int, int]:
+    """The chosen login company as (global company ID, name, how many the credential sees,
+    how many match company_id)."""
     resp = _tried(
         lambda: session.get(
             DISCOVERY_URL,
@@ -366,12 +372,15 @@ def find_company(
     if not companies:
         raise SignInError(NO_COMPANY, "no_product_access", PRODUCT_ACCESS)
     if company_id is None:
-        return companies[0][0], companies[0][1], len(companies)
+        return companies[0][0], companies[0][1], len(companies), 1
     # The login company may be given by its global company ID or by its name.
     wanted = company_id.strip().lower()
-    for cid, name in companies:
-        if wanted in (cid.lower(), name.lower()):
-            return cid, name, len(companies)
+    matches = [(cid, name) for cid, name in companies if wanted in (cid.lower(), name.lower())]
+    if matches:
+        # The standard asks for a usage error when more than one company matches. Until 0.2.0
+        # the first match is used, as before, and the caller warns with the count.
+        cid, name = matches[0]
+        return cid, name, len(companies), len(matches)
     names = ", ".join(f"{inert(name) or '(no name)'} ({inert(cid)})" for cid, name in companies)
     # A name in --company is not a result of the sign-in, so this is an OptionNameError.
     raise OptionNameError(
@@ -382,9 +391,9 @@ def find_company(
 def sign_in(session: Any, creds: Credentials, company_id: str | None = None) -> SignIn:
     token = get_token(session, creds)
     try:
-        cid, name, count = find_company(session, token, creds, company_id)
+        cid, name, count, matches = find_company(session, token, creds, company_id)
     except requests.RequestException as e:
         # The error keeps its type and its text. The note only says which step failed.
         e.add_note(AFTER_TOKEN)
         raise
-    return SignIn(cid, header_for(token, creds, cid), name, count)
+    return SignIn(cid, header_for(token, creds, cid), name, count, matches)

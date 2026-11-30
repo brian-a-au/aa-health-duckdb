@@ -1869,6 +1869,53 @@ def test_check_with_a_login_company_that_the_credential_cannot_see_is_a_usage_er
     assert "Error: This credential cannot see the login company 'co3'" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "argv", [["suites"], ["check"], ["check", "--format", "json"]], ids=" ".join
+)
+def test_a_company_name_that_two_companies_have_gives_a_warning_and_the_same_result(
+    cfg, capsys, monkeypatch, argv
+):
+    """--company with a name that more than one login company has uses the first, as before.
+    One warning on stderr says how many matched and which one was used. The output and the
+    exit code are those of the same run with the ID of that company."""
+    twins = [{"globalCompanyId": c, "companyName": "Twin"} for c in ("co1", "co2")]
+    discovery = {"imsOrgs": [{"imsOrgId": CONFIG["org_id"], "companies": twins}]}
+
+    class Answer:
+        def __init__(self, body):
+            self.status_code = 200
+            self.headers = {}
+            self.body = body
+
+        def json(self):
+            return self.body
+
+    class Session:
+        def mount(self, *args, **kwargs):
+            pass
+
+        def post(self, url, data=None, timeout=None):
+            return Answer({"access_token": "stub-token"})
+
+        def get(self, url, headers=None, timeout=None):
+            return Answer(discovery)
+
+        def request(self, method, url, **kwargs):
+            return Answer({"content": [{"rsid": "rs1", "name": "One"}], "lastPage": True})
+
+    monkeypatch.setattr("ahd.api.client.requests.Session", Session)
+    capsys.readouterr()
+    by_id = main([*argv, "--config", str(cfg), "--company", "co1"])
+    out_by_id, err_by_id = capsys.readouterr()
+    code = main([*argv, "--config", str(cfg), "--company", "twin"])
+    out, err = capsys.readouterr()
+    assert (code, out) == (by_id, out_by_id) and err_by_id == ""
+    assert err == (
+        "Warning: --company 'twin' matches 2 login companies. Using Twin (co1). "
+        "Give the global company ID to choose another.\n"
+    )
+
+
 def test_runs_shows_duration(tmp_path, cfg, capsys):
     fake = fake_for("rs1", events(3), custom_dims())
     main(

@@ -2,9 +2,25 @@
 
 This file lists the changes in each release. The version numbers follow [Semantic Versioning](https://semver.org/). Until 1.0.0, a minor release, e.g., 0.2.0, may change the database layout or the command options. A patch release holds fixes and additions that break nothing. The tool then asks you to start a new database file, and this file says so.
 
+## Unreleased
+
+**Changes**
+
+- When the name in `--company` matches more than one login company, the tool still uses the first one, as before. It now also prints one line on stderr, e.g., `Warning: --company 'twin' matches 2 login companies. Using Twin (co1). Give the global company ID to choose another.` The output and the exit code stay the same. The Adobe credentials standard asks for a usage error here, so `known-differences.json` lists this until 0.2.0.
+- In the JSON of `ahd check`, the message of `sign_in_failed` for an answer that the tool has no name for now starts with the HTTP status, e.g., `Adobe answered HTTP 400: The client is not allowed to use this grant`. The code, the exit code and the text format stay the same.
+
+**Docs**
+
+- The notice table in [Configuration](docs/configuration.md#notices-and-warnings) now gives a fix for `mixed_sources` that works with `--config`. It said before to set all four `AHD_` variables, which stops the command when `--config` is given. With `--config`, unset the `AHD_` variables instead.
+- The first paragraph of the 0.1.23 entry below said that every setup that worked before finds the same credential. A profile name of 65 characters or more, or one that ends with a line break, is now refused. The paragraph now says so.
+
+**For contributors**
+
+- `known-differences.json` now lists two parts of rule L2.5 that the tool does not meet. One is the name in `--company` that matches more than one company. The other is `ahd check --format json`, which prints no JSON when it finds no credential. The live test schema of version 1 of the standard has no shape for that run.
+
 ## 0.1.23 (2026-11-29)
 
-This release makes the tool follow Levels 1 and 2 of the Adobe credentials standard, version 1, which its companion tools follow too. You can now see which credential the tool finds, and read the result of `ahd check` as JSON. The tool finds the same credential as before in every setup that worked before. The database layout stays at version 7, and the views stay at version 9, so every file keeps working as it is.
+This release makes the tool follow Levels 1 and 2 of the Adobe credentials standard, version 1, which its companion tools follow too. You can now see which credential the tool finds, and read the result of `ahd check` as JSON. The tool finds the same credential as before in every setup that worked before, except for two kinds of profile name. A name of 65 characters or more worked before and is now refused, as the section "Safety" says. A name that ends with a line break also worked before and is now refused. The database layout stays at version 7, and the views stay at version 9, so every file keeps working as it is.
 
 **New command and option**
 

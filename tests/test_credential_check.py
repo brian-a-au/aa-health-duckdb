@@ -249,6 +249,29 @@ def test_some_ahd_variables_over_a_config_file_give_a_notice(monkeypatch):
     assert find(None).error.code == "partial_source"
 
 
+def test_the_fix_for_mixed_sources_with_the_config_option_is_to_unset_the_variables(
+    monkeypatch, capsys
+):
+    """docs/configuration.md gives these fixes for mixed_sources. With --config, all four
+    AHD_ variables stop the command, so the fix is to unset them. Without --config, all four
+    variables replace ./config.json."""
+    path = _file("given.json", B)
+    _set(monkeypatch, A, "AHD_", leave_out=("secret", "scopes"))
+    assert main(["config", "--config", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "Notice (mixed_sources)" in out and "AHD_ORG_ID, AHD_CLIENT_ID" in out
+    _set(monkeypatch, A, "AHD_")
+    assert main(["config", "--config", str(path)]) == 1
+    assert "Use --config or the four variables" in capsys.readouterr().out
+    _file("config.json", B)
+    look = find(None)
+    assert _values(look.credentials) == A and _codes(look) == []
+    for key in FIELDS:
+        monkeypatch.delenv(f"AHD_{key.upper()}")
+    look = find(path)
+    assert _values(look.credentials) == B and _codes(look) == []
+
+
 def test_the_config_option_gets_no_notice_for_the_plain_variables_or_dotenv(monkeypatch):
     path = _file("given.json", A)
     _set(monkeypatch, B)
@@ -954,6 +977,44 @@ def test_check_names_an_outage_of_the_sign_in_service_as_sign_in_failed(
     code = main(["check"], client_factory=factory)
     out, err = capsys.readouterr()
     assert code == 1 and out == "" and err == f"Error: {message}\n"
+
+
+def test_check_names_the_status_of_a_sign_in_failure_that_the_tool_has_no_name_for(capsys):
+    """The JSON message gives the HTTP status before Adobe's own text. The text format, the
+    code and the exit code stay as they were."""
+    from ahd.api import auth
+
+    _file("config.json", A)
+
+    class Answer:
+        status_code = 400
+        headers = None
+
+        def json(self):
+            return {
+                "error": "unauthorized_client",
+                "error_description": "The client is not allowed to use this grant",
+            }
+
+    class Session:
+        def post(self, url, data=None, timeout=None):
+            return Answer()
+
+    def factory(creds):
+        auth.sign_in(Session(), creds)
+
+    code, report, _err = _check(capsys, factory)
+    assert code == 1 and report["sign_in"]["code"] == "sign_in_failed"
+    assert report["sign_in"]["message"] == (
+        "Adobe answered HTTP 400: The client is not allowed to use this grant"
+    )
+    code = main(["check"], client_factory=factory)
+    out, err = capsys.readouterr()
+    assert code == 1 and out == ""
+    assert err == (
+        "Error: Sign-in failed: Adobe answered HTTP 400, error unauthorized_client. Check the "
+        "credential in the Adobe Developer Console, then try again.\n"
+    )
 
 
 def test_a_partial_file_with_some_variables_lists_what_the_file_itself_lacks(monkeypatch, capsys):

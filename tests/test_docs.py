@@ -190,3 +190,14 @@ def test_usage_shows_the_escape_that_ahd_alerts_writes():
     page = (ROOT / "docs" / "usage.md").read_text(encoding="utf-8")
     [(escape, char)] = re.findall(r"written as an escape, e\.g\., `([^`]+)` for (\S)\b", page)
     assert json.dumps(char) == f'"{escape}"'
+
+
+def test_the_fix_for_mixed_sources_works_with_the_config_option():
+    """With --config, all four AHD_ variables stop the command, so the notice table must not
+    give "set all four variables" as the only fix. test_the_fix_for_mixed_sources_with_the_
+    config_option_is_to_unset_the_variables in tests/test_credential_check.py shows both fixes."""
+    page = (ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
+    [row] = re.findall(r"^\| `mixed_sources` \|.*$", page, re.MULTILINE)
+    what, fix = row.split(" | ")[1:3]
+    assert "`--config`" in what and "uses the file alone" in what
+    assert "With `--config`, unset the `AHD_` variables" in fix
