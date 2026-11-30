@@ -109,6 +109,17 @@ def test_chosen_company():
     assert "Name co1 (co1), Name co2 (co2)" in text
 
 
+def test_a_company_name_that_more_than_one_company_has_gives_the_first_and_the_count():
+    twins = [{"globalCompanyId": c, "companyName": "Twin"} for c in ("co1", "co2")]
+    other = {"globalCompanyId": "co3", "companyName": "Other"}
+    s = Session(GOOD_TOKEN, orgs({"imsOrgId": "ORG1@AdobeOrg", "companies": [*twins, other]}))
+    # The first match is used, as before. Only the count of the matches is new.
+    result = sign_in(s, CREDS, "twin")
+    assert (result.company_id, result.company_name, result.matches) == ("co1", "Twin", 2)
+    assert sign_in(s, CREDS, "co2").matches == 1
+    assert sign_in(s, CREDS).matches == 1
+
+
 def test_the_company_list_of_the_error_cannot_change_the_terminal():
     evil = {"globalCompanyId": "co\x1b[2J1", "companyName": "Evil\x1b[2J\u202eco"}
     s = Session(GOOD_TOKEN, orgs({"imsOrgId": "ORG1@AdobeOrg", "companies": [evil]}))

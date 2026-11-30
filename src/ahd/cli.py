@@ -579,6 +579,17 @@ def _connect(
     client = factory(creds, company_id=company) if company else factory(creds)
     # Only the name of the source, never a value from it.
     say(f"Signed in using {creds.source}")
+    matches = getattr(client, "company_matches", 1)
+    if company and matches > 1:
+        # The standard asks for a usage error here. Until 0.2.0 the first match is used, as
+        # before, so the warning goes to stderr and changes neither the output nor the code.
+        used = getattr(client, "company_name", "") or "(no name)"
+        print(
+            f"Warning: --company {inert(company)!r} matches {matches} login companies. Using "
+            f"{inert(used)} ({inert(client.company_id)}). Give the global company ID to choose "
+            "another.",
+            file=sys.stderr,
+        )
     count = getattr(client, "companies", 1)
     if count > 1 and not company:
         name = getattr(client, "company_name", "") or "(no name)"
