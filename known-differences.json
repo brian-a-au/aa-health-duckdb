@@ -49,8 +49,7 @@
     },
     {
       "rule": "L2.5",
-      "summary": "Only the part about the JSON of the live test. When ahd check --format json finds no credential, or the lookup stops with a problem, ahd prints the error on stderr, prints no JSON and exits with 1. The live test schema of version 1 has no shape for a run that has no credential, and the standard keeps this as a known fault of version 1.",
-      "planned": "0.2.0"
+      "summary": "Only the part about the JSON of the live test. When ahd check --format json finds no credential, or the lookup stops with a problem, ahd prints the error on stderr, prints no JSON and exits with 1. The live test schema of version 1 has no shape for a run that has no credential, and the standard keeps this as a known fault of version 1."
     }
   ]
 }

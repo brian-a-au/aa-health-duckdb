@@ -20,7 +20,7 @@ This file lists the changes in each release. The version numbers follow [Semanti
 
 ## 0.1.23 (2026-11-29)
 
-This release makes the tool follow Levels 1 and 2 of the Adobe credentials standard, version 1, which its companion tools follow too. You can now see which credential the tool finds, and read the result of `ahd check` as JSON. The tool finds the same credential as before in every setup that worked before, except for a profile name of 65 characters or more, or one that ends with a line break. Such a name worked before and is now refused, as the section "Safety" says. The database layout stays at version 7, and the views stay at version 9, so every file keeps working as it is.
+This release makes the tool follow Levels 1 and 2 of the Adobe credentials standard, version 1, which its companion tools follow too. You can now see which credential the tool finds, and read the result of `ahd check` as JSON. The tool finds the same credential as before in every setup that worked before, except for two kinds of profile name. A name of 65 characters or more worked before and is now refused, as the section "Safety" says. A name that ends with a line break also worked before and is now refused. The database layout stays at version 7, and the views stay at version 9, so every file keeps working as it is.
 
 **New command and option**
 
