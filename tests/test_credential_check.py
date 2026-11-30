@@ -956,6 +956,43 @@ def test_check_names_an_outage_of_the_sign_in_service_as_sign_in_failed(
     assert code == 1 and out == "" and err == f"Error: {message}\n"
 
 
+def test_check_names_the_status_of_a_sign_in_failure_that_the_tool_has_no_name_for(capsys):
+    """The JSON message gives the HTTP status before Adobe's own text. The text format, the
+    code and the exit code stay as they were."""
+    from ahd.api import auth
+
+    _file("config.json", A)
+
+    class Answer:
+        status_code = 400
+        headers = None
+
+        def json(self):
+            return {
+                "error": "unauthorized_client",
+                "error_description": "The client is not allowed to use this grant",
+            }
+
+    class Session:
+        def post(self, url, data=None, timeout=None):
+            return Answer()
+
+    def factory(creds):
+        auth.sign_in(Session(), creds)
+
+    code, report, _err = _check(capsys, factory)
+    assert code == 1 and report["sign_in"]["code"] == "sign_in_failed"
+    assert report["sign_in"]["message"] == (
+        "Adobe answered HTTP 400: The client is not allowed to use this grant"
+    )
+    code = main(["check"], client_factory=factory)
+    out, err = capsys.readouterr()
+    assert code == 1 and out == "" and err == (
+        "Error: Sign-in failed: Adobe answered HTTP 400, error unauthorized_client. Check the "
+        "credential in the Adobe Developer Console, then try again.\n"
+    )
+
+
 def test_a_partial_file_with_some_variables_lists_what_the_file_itself_lacks(monkeypatch, capsys):
     _file("config.json", {"org_id": A["org_id"]})
     _set(monkeypatch, A, "AHD_", leave_out=("org_id", "scopes"))

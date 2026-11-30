@@ -721,8 +721,13 @@ def _check_json(args: argparse.Namespace, factory: Callable[..., Any]) -> int:
         if failed == PRODUCT_ACCESS:
             steps[SIGN_IN] = _step(True)
         if isinstance(e, SignInError):
-            # Adobe's own words only for a failure that the tool has no name for.
-            text = e.adobe_text if e.code == "sign_in_failed" and e.adobe_text else str(e)
+            # Adobe's own words only for a failure that the tool has no name for, after the
+            # HTTP status of the answer.
+            text = str(e)
+            if e.code == "sign_in_failed" and e.adobe_text:
+                text = e.adobe_text
+                if e.status is not None:
+                    text = f"Adobe answered HTTP {e.status}: {text}"
             steps[failed] = _step(False, e.code, text)
         else:
             text = _error_text(e)

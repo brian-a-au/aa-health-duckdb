@@ -116,7 +116,7 @@ class SignInError(Exception):
     code is the name of the failure in the Adobe credentials standard, e.g., bad_secret, and
     step is the step that failed. adobe_text is the error description of the answer for a
     failure that the tool cannot name. It is cut short and holds no secret. Only the JSON of
-    ahd check shows it.
+    ahd check shows it, after status, the HTTP status of that answer.
     """
 
     def __init__(
@@ -125,11 +125,13 @@ class SignInError(Exception):
         code: str = "sign_in_failed",
         step: str = SIGN_IN,
         adobe_text: str = "",
+        status: int | None = None,
     ):
         super().__init__(message)
         self.code = code
         self.step = step
         self.adobe_text = adobe_text
+        self.status = status
 
 
 class SignInUnavailable(SignInError):
@@ -293,6 +295,7 @@ def get_token(session: Any, creds: Credentials, wait: Wait | None = None) -> str
         f"Sign-in failed: Adobe answered HTTP {resp.status_code}{code}. Check the credential in "
         "the Adobe Developer Console, then try again.",
         adobe_text=_adobe_text(desc, creds),
+        status=resp.status_code,
     )
 
 
