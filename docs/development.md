@@ -95,7 +95,7 @@ The tool is on PyPI as [aa-health-duckdb](https://pypi.org/project/aa-health-duc
    - checks that the tag matches the version in `pyproject.toml`, and that `CHANGELOG.md` has a section for it
    - builds the wheel and the source package
    - checks that every link in the README is a full web address, so the links work on PyPI
-   - installs the wheel in a new environment, runs `ahd --help`, and checks that the installed package has the version in `pyproject.toml`. `ahd` has no `--version` option, so the check reads the version of the installed package.
+   - installs the wheel in a new environment, runs `ahd --help`, and checks that the installed package has the version in `pyproject.toml`. The check reads the version of the installed package with Python. `ahd --version` prints the same version.
    - runs `scripts/check_wheel.py` with the installed wheel. It makes a database with one run of made-up data, and runs `ahd runs`, `ahd alerts` and `ahd render` on it. So the release stops when the wheel lacks `views.sql`, the template or the page files. It needs no credential and no network.
    - writes SHA-256 sums
 2. **publish** uploads the same files to PyPI with trusted publishing, so no PyPI token is stored anywhere. It runs in the `pypi` environment, which accepts only tags `v*.*.*`. It does not wait for an approval, so a pushed tag goes to PyPI as soon as the build job passes. PyPI trusts this publisher: owner `brian-a-au`, repository `aa-health-duckdb`, workflow `release.yml` and environment `pypi`.

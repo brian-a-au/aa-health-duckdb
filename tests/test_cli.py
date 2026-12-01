@@ -2502,3 +2502,72 @@ def test_the_profile_help_of_a_command_without_a_database_names_only_the_credent
 def test_the_profile_help_of_run_and_individual_names_the_credential_and_the_database(command):
     text = _profile_help(command)
     assert "~/.aa/orgs/NAME/config.json" in text and "ahd.duckdb" in text
+
+
+# ---- --version -------------------------------------------------------------------------
+
+
+def _version(capsys, *argv):
+    with pytest.raises(SystemExit) as stop:
+        main(
+            [*argv, "--version"], client_factory=lambda c, company_id=None: pytest.fail("signed in")
+        )
+    out, err = capsys.readouterr()
+    return stop.value.code, out, err
+
+
+def test_version_prints_the_name_and_the_version_and_exits_with_0(capsys):
+    from importlib import metadata
+
+    code, out, err = _version(capsys)
+    assert code == 0
+    assert out == f"ahd {metadata.version('aa-health-duckdb')}\n"
+    assert err == ""
+
+
+def test_version_is_the_version_of_the_package(capsys):
+    import tomllib
+    from pathlib import Path
+
+    pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    want = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"]
+    assert _version(capsys)[1] == f"ahd {want}\n"
+
+
+def test_version_reads_no_credential_and_makes_no_file(tmp_path, capsys, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # Windows reads this one
+    monkeypatch.chdir(work)
+    # A credential is there in every form, so a look would find one.
+    monkeypatch.setenv("AA_PROFILE", "prod")
+    for key, value in CONFIG.items():
+        monkeypatch.setenv(f"AHD_{key.upper()}", value)
+
+    def looked(*args, **kwargs):
+        pytest.fail("--version looked for a credential")
+
+    for name in ("find", "load_credentials", "load_profile", "read_config_object", "read_dotenv"):
+        monkeypatch.setattr(f"ahd.config.{name}", looked)
+    monkeypatch.setattr("ahd.cli.find", looked)
+    code, out, err = _version(capsys)
+    assert (code, err) == (0, "")
+    assert out.startswith("ahd ")
+    assert list(work.iterdir()) == [] and list(home.iterdir()) == []
+
+
+def test_version_is_in_the_help_and_ahd_alone_still_asks_for_a_command(capsys):
+    with pytest.raises(SystemExit) as stop:
+        main(["--help"])
+    assert stop.value.code == 0
+    assert "--version" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as stop:
+        main([])
+    assert stop.value.code == 2
+    out, err = capsys.readouterr()
+    assert out == "" and err.startswith("usage: ahd [-h] [--verbose] [--profile NAME]\n")
+    assert "--version" not in err
+    assert "the following arguments are required: command" in err
