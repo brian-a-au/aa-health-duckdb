@@ -8,6 +8,10 @@ This file lists the changes in each release. The version numbers follow [Semanti
 
 - `ahd --version` prints the name and the version of the installed tool, e.g., `ahd 0.1.24`, and exits with 0. It looks for no credential, makes no call to Adobe and makes no file. `ahd --help` lists it. The output and the exit code of every other command stay the same, also of `ahd` with no command.
 
+**For contributors**
+
+- The release workflow checks, before the build, that `known-differences.json` and `uv.lock` hold the version in `pyproject.toml`. `scripts/check_version_sync.py` makes the check and names each file that differs. The lint workflow runs it for every pull request. The tool itself does not change.
+
 ## 0.1.24 (2026-11-30)
 
 This release adds one warning and names the HTTP status in one message of `ahd check --format json`. It also corrects two docs. No lookup result and no exit code changes, so the tool finds the same credential as 0.1.23 in every setup. The database layout stays at version 7, and the views stay at version 9, so every file keeps working as it is.

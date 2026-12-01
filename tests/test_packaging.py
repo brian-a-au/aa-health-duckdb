@@ -9,6 +9,8 @@ import textwrap
 import tomllib
 from pathlib import Path
 
+import pytest
+
 from ahd.fetch import DIST_NAME, _tool_version
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -124,6 +126,9 @@ GATES = {
         'git merge-base --is-ancestor "$GITHUB_SHA" origin/main',
     ),
     "Check that the tag is signed and annotated": ('"$(jq -r .verification.verified <<<"$tag")"',),
+    "Check that the version files agree": (
+        "run: uv run --locked python scripts/check_version_sync.py\n",
+    ),
     "Lint": (
         "uv run --locked ruff check\n",
         "uv run --locked ruff format --check\n",
@@ -341,6 +346,81 @@ def test_the_signed_tag_gate_cannot_be_left_out_or_skipped():
     # Only a failed API call is tried again, a bounded number of times, each with a time limit.
     assert "for wait in 5 15 30 0; do" in gate and 'timeout 30 gh api "$1"' in gate
     assert gate.count("exit 1") == 4
+
+
+VERSION_GATE = "Check that the version files agree"
+VERSION_CHECK = "uv run --locked python scripts/check_version_sync.py"
+
+
+def _check_the_version_gate(text: str) -> None:
+    """The version files gate runs once in build, for a tag and a dry run, before the build."""
+    build_job = _jobs(text)["build"]
+    # One step of that name, which a comment cannot hide.
+    assert build_job.count(f"- name: {VERSION_GATE}\n") == 1
+    assert len(re.findall(rf"^      - name: {VERSION_GATE}\n", build_job, re.MULTILINE)) == 1
+    build = _steps(build_job)
+    step = build[VERSION_GATE]
+    # The command is on a line that is not a comment.
+    assert re.search(rf"^        run: {re.escape(VERSION_CHECK)}$", step, re.MULTILINE)
+    # Nothing skips the step or lets it fail without stopping the job.
+    assert not re.search(r"^        if:", step, re.MULTILINE)
+    assert "continue-on-error" not in step
+    names = list(build)
+    assert names.index(VERSION_GATE) < names.index("Build the wheel and the source package")
+
+
+def test_the_release_checks_the_version_files_before_the_build():
+    _check_the_version_gate(RELEASE.read_text(encoding="utf-8"))
+
+
+def _remove_step(text: str) -> str:
+    start = text.index(f"      - name: {VERSION_GATE}\n")
+    end = text.index("      - name: ", start + 1)
+    return text[:start] + text[end:]
+
+
+def _comment_out_step(text: str) -> str:
+    start = text.index(f"      - name: {VERSION_GATE}\n")
+    end = text.index("\n\n", start)
+    step = "\n".join("      # " + line.lstrip() for line in text[start:end].splitlines())
+    return text[:start] + step + text[end:]
+
+
+def _skip_step(text: str) -> str:
+    line = f"      - name: {VERSION_GATE}\n"
+    return text.replace(line, line + "        if: false\n")
+
+
+def _allow_failure(text: str) -> str:
+    line = f"      - name: {VERSION_GATE}\n"
+    return text.replace(line, line + "        continue-on-error: true\n")
+
+
+def _move_after_build(text: str) -> str:
+    start = text.index(f"      - name: {VERSION_GATE}\n")
+    end = text.index("      - name: ", start + 1)
+    step, rest = text[start:end], text[:start] + text[end:]
+    after = rest.index("      - name: ", rest.index("      - name: Build the wheel") + 1)
+    return rest[:after] + step + rest[after:]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [_remove_step, _comment_out_step, _skip_step, _allow_failure, _move_after_build],
+    ids=lambda f: f.__name__,
+)
+def test_the_version_gate_check_fails_without_the_gate(change):
+    changed = change(RELEASE.read_text(encoding="utf-8"))
+    with pytest.raises(AssertionError):
+        _check_the_version_gate(changed)
+
+
+def test_lint_checks_the_version_files_for_every_pull_request():
+    lint = (ROOT / ".github" / "workflows" / "lint.yml").read_text(encoding="utf-8")
+    assert "  pull_request:\n" in lint
+    step = _steps(_jobs(lint)["lint"])[VERSION_GATE]
+    assert re.search(rf"^        run: {re.escape(VERSION_CHECK)}$", step, re.MULTILINE)
+    assert "if:" not in step and "continue-on-error" not in step
 
 
 def test_the_checks_after_the_upload_are_bounded_and_end_before_the_job_times_out():

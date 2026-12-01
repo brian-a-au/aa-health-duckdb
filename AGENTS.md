@@ -53,6 +53,7 @@ The tests must pass on Python 3.12, 3.13 and 3.14 on Linux, and on Python 3.14 o
 | `tests/chrome.py`, `tests/test_report_js.py` | Run `report.js` in headless Chrome and read the results back |
 | `scripts/make_showcase.py` | Builds the README slideshow from synthetic data |
 | `scripts/check_wheel.py` | The release workflow runs it with the built wheel. It checks that the wheel has its SQL, template and page files |
+| `scripts/check_version_sync.py` | The release and lint workflows run it. It checks that `known-differences.json` and `uv.lock` hold the version in `pyproject.toml`. It uses only the standard library. Its tests are in `tests/test_check_version_sync.py` |
 | `scripts/live_check.py` | Runs `ahd run` on one suite into a temporary folder, prints the order of its GET requests, and checks key columns for NULL. Run it by hand with the maintainer's consent. It never runs in CI. Its tests are in `tests/test_live_check.py` and use the fake client |
 | `docs/` | The user documentation. The README is a short landing page that links to it. Update the matching page when behavior changes |
 | `tests/test_docs.py` | Checks the docs: every link and heading link, every option in `docs/usage.md`, and the messages that `docs/troubleshooting.md` quotes |

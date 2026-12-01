@@ -42,6 +42,10 @@ jobs:
       - name: Type check
         run: uv run --locked mypy
 
+      # The release workflow runs the same check, so a pull request finds a mismatch first.
+      - name: Check that the version files agree
+        run: uv run --locked python scripts/check_version_sync.py
+
   actionlint:
     runs-on: ubuntu-latest
     timeout-minutes: 5
