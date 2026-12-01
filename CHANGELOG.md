@@ -13,6 +13,7 @@ This release adds the option `ahd --version`. It also adds a check of the versio
 **For contributors**
 
 - The release workflow checks, before the build, that `known-differences.json` and `uv.lock` hold the version in `pyproject.toml`. `scripts/check_version_sync.py` makes the check and names each file that differs. The lint workflow runs it for every pull request. The tool itself does not change.
+- A release now starts only from a signed, annotated tag on a commit of `main`. Before the build, the release workflow checks with the GitHub API that GitHub verified the signature of the tag. After the install of the built wheel, it checks that the installed package has the version in `pyproject.toml`. A new verify job checks after the upload that PyPI and the GitHub release hold the same files, and that PyPI has an attestation for each file. "Release a new version" in [Development](docs/development.md#release-a-new-version) gives the full tag command, the rule for an AI coding agent and both rulesets that guard the tags.
 
 ## 0.1.24 (2026-11-30)
 
