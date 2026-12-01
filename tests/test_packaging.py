@@ -46,9 +46,9 @@ def test_the_release_workflow_matches_the_pypi_publisher():
     assert 'tags:\n      - "v*.*.*"' in workflow and "workflow_dispatch:" in workflow
     assert "environment: pypi" in workflow and "id-token: write" in workflow
     assert "pypa/gh-action-pypi-publish@" in workflow
-    # The tag and main checks, the upload and the check after it run only for a pushed tag,
+    # The tag, signature and main checks, the upload and the check after it run only for a pushed tag,
     # never for a dry run. The GitHub release needs the upload, so it never runs in a dry run.
-    assert workflow.count("if: github.event_name == 'push'") == 4
+    assert workflow.count("if: github.event_name == 'push'") == 5
 
 
 def test_codeql_scans_python_javascript_and_the_workflows():
@@ -119,6 +119,7 @@ def _steps(job: str) -> dict[str, str]:
 # failed gate stops it.
 GATES = {
     "Check that the tagged commit is on main": "git merge-base --is-ancestor",
+    "Check that the tag is signed and annotated": '"$(jq -r .verification.verified <<<"$tag")"',
     "Lint": "ruff check",
     "Test": "--cov-fail-under=95",
     "Check that the tag matches the version and the changelog": 'grep -q "^## $PKG_VERSION "',
@@ -175,7 +176,7 @@ def test_the_github_release_and_the_checks_after_the_upload_follow_the_upload():
         in steps["Check that the GitHub release holds the same files"]
     )
     pypi = steps["Check the digests and the attestations on PyPI"]
-    assert "if files == built:" in pypi and "(filename, digest) not in subjects" in pypi
+    assert "if files != built:" in pypi and "(filename, digest) not in subjects" in pypi
 
 
 def test_no_release_step_waits_for_a_person():
@@ -186,3 +187,56 @@ def test_no_release_step_waits_for_a_person():
     assert "publishes to PyPI with no further approval" in release
     for word in ("approve", "reviewer"):
         assert word not in release.lower(), word
+
+
+def test_the_signed_tag_gate_cannot_be_left_out_or_skipped():
+    """The gate reads the tag with the GitHub API and the workflow token, so it needs no key."""
+    text = RELEASE.read_text(encoding="utf-8")
+    # A step that is commented out is not a step, so no line may hide one.
+    assert not re.search(r"^\s*#.*(- name:|run:|if:)", text, re.MULTILINE)
+    build = _steps(_jobs(text)["build"])
+    names = list(build)
+    gate = build["Check that the tag is signed and annotated"]
+    # It comes before the build, so a tag that fails it never reaches the upload.
+    assert names.index("Check that the tag is signed and annotated") < names.index(
+        "Build the wheel and the source package"
+    )
+    assert re.findall(r"^        if: (.+)$", gate, re.MULTILINE) == ["github.event_name == 'push'"]
+    assert "GH_TOKEN: ${{ github.token }}" in gate
+    for check in (
+        '"repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME"',
+        '"$(jq -r .object.type <<<"$ref")" != "tag"',
+        '"$(jq -r .tag <<<"$tag")" != "$GITHUB_REF_NAME"',
+        '"$(jq -r .object.sha <<<"$tag")" != "$GITHUB_SHA"',
+        '"$(jq -r .verification.verified <<<"$tag")" != "true"',
+    ):
+        assert check in gate, check
+    # Only a failed API call is tried again, a bounded number of times, each with a time limit.
+    assert "for wait in 5 15 30 0; do" in gate and 'timeout 30 gh api "$1"' in gate
+    assert gate.count("exit 1") == 4
+
+
+def test_the_checks_after_the_upload_are_bounded_and_end_before_the_job_times_out():
+    verify = _jobs(RELEASE.read_text(encoding="utf-8"))["verify"]
+    [minutes] = re.findall(r"^    timeout-minutes: (\d+)$", verify, re.MULTILINE)
+    steps = _steps(verify)
+    release = steps["Check that the GitHub release holds the same files"]
+    assert "for wait in 10 30 60 0; do" in release
+    assert 'timeout 120 gh release download "$GITHUB_REF_NAME"' in release
+    pypi = steps["Check the digests and the attestations on PyPI"]
+    assert "for attempt in range(20):" in pypi and "time.sleep(30)" in pypi
+    assert "if set(files) >= set(built):" in pypi and "if files != built:" in pypi
+    assert pypi.count("timeout=30") == 2 and "for wait in (5, 15, 30, None):" in pypi
+    files = 2
+    download = 4 * 120 + 10 + 30 + 60
+    listing = 20 * (30 + 30)
+    attestations = files * (4 * 30 + 5 + 15 + 30)
+    assert int(minutes) * 60 > download + listing + attestations
+
+
+def test_the_docs_say_how_to_recover_after_the_upload():
+    text = (ROOT / "docs" / "development.md").read_text(encoding="utf-8")
+    recovery = text.split("### When a job fails after the upload", 1)[1].split("\n## ", 1)[0]
+    assert '"Re-run failed jobs"' in recovery and 'Do not choose "Re-run all jobs"' in recovery
+    assert "PyPI refuses a file that it already holds" in recovery
+    assert "has not yet been used in a real release of this repository" in recovery

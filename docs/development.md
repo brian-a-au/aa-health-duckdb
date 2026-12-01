@@ -90,6 +90,7 @@ The tool is on PyPI as [aa-health-duckdb](https://pypi.org/project/aa-health-duc
 
 1. **build** checks and builds the package:
    - checks that the tagged commit is on `main`
+   - checks with the GitHub API that the tag is an annotated tag with the pushed name, that it points to the tagged commit, and that GitHub verified its signature. A tag that is not annotated or not signed stops the release at once. Only a failed API call is tried again, at most 4 times.
    - runs lint and the tests
    - checks that the tag matches the version in `pyproject.toml`, and that `CHANGELOG.md` has a section for it
    - builds the wheel and the source package
@@ -99,7 +100,7 @@ The tool is on PyPI as [aa-health-duckdb](https://pypi.org/project/aa-health-duc
    - writes SHA-256 sums
 2. **publish** uploads the same files to PyPI with trusted publishing, so no PyPI token is stored anywhere. It runs in the `pypi` environment, which accepts only tags `v*.*.*`. It does not wait for an approval, so a pushed tag goes to PyPI as soon as the build job passes. PyPI trusts this publisher: owner `brian-a-au`, repository `aa-health-duckdb`, workflow `release.yml` and environment `pypi`.
 3. **github-release** creates the GitHub release with the files, the sums and the changelog section as its notes. It runs only after the upload.
-4. **verify** checks the release after the upload. The GitHub release must hold the built files and `SHA256SUMS`, with the same sums. PyPI must hold the same files with the same SHA-256 digests, and an attestation for each file. PyPI can take a few minutes to show a new version, so the check tries again for up to 5 minutes. A failure here comes after the upload, so it cannot stop the release. It shows that the published files differ from the checked ones.
+4. **verify** checks the release after the upload. The GitHub release must hold the built files and `SHA256SUMS`, with the same sums. PyPI must hold the same files with the same SHA-256 digests, and an attestation for each file. PyPI can take a few minutes to list every file of a new version, so the check tries 20 times, 30 seconds apart. Every network call of the job has a time limit, and a failed call is tried again a few times. A failure here comes after the upload, so it cannot stop the release. It shows that the published files differ from the checked ones.
 
 A gate is a step of the build job. A failed gate fails the build job, and then the upload and the later jobs do not run. `tests/test_packaging.py` checks that the upload needs the build job and that each gate is in it.
 
@@ -123,6 +124,16 @@ To release:
 8. Check the page on PyPI and the GitHub release. Try the release from a clean shell: `uvx --from aa-health-duckdb ahd --help`.
 
 Release tags cannot be deleted or moved. PyPI never accepts the same version twice, so a mistake needs a new version.
+
+### When a job fails after the upload
+
+When **publish** passed and **github-release** or **verify** failed, the package is on PyPI already. Read the log of the failed job first.
+
+- If the cause was outside the files, e.g., a network error or a GitHub outage, open the run and choose "Re-run failed jobs". It runs only the failed job and the jobs after it, with the files that the build job kept.
+- Do not choose "Re-run all jobs". It runs **publish** again, and PyPI refuses a file that it already holds. So **publish** fails, and the jobs after it do not run.
+- If **verify** says that PyPI or the GitHub release holds other files than the build made, do not run anything again. Find out why, and fix it with a new version.
+
+This recovery has not yet been used in a real release of this repository.
 
 ## Remake the slideshow
 

@@ -52,6 +52,50 @@ jobs:
             exit 1
           fi
 
+      # The tag is the release decision, so it must be a signed, annotated tag on this commit.
+      # GitHub checks the signature, and the API gives the result. A tag that is not annotated
+      # or not signed fails at once. Only a failed API call is tried again.
+      - name: Check that the tag is signed and annotated
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api() {
+            local out
+            for wait in 5 15 30 0; do
+              if out="$(timeout 30 gh api "$1")"; then
+                printf '%s' "$out"
+                return 0
+              fi
+              if [ "$wait" -gt 0 ]; then
+                echo "The call to $1 failed. Trying again in $wait seconds." >&2
+                sleep "$wait"
+              fi
+            done
+            echo "::error::The call to $1 failed 4 times." >&2
+            return 1
+          }
+          ref="$(api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME")"
+          if [ "$(jq -r .object.type <<<"$ref")" != "tag" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME is not an annotated tag."
+            exit 1
+          fi
+          tag="$(api "repos/$GITHUB_REPOSITORY/git/tags/$(jq -r .object.sha <<<"$ref")")"
+          if [ "$(jq -r .tag <<<"$tag")" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag object is named $(jq -r .tag <<<"$tag"), not $GITHUB_REF_NAME."
+            exit 1
+          fi
+          if [ "$(jq -r .object.sha <<<"$tag")" != "$GITHUB_SHA" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not point to $GITHUB_SHA."
+            exit 1
+          fi
+          if [ "$(jq -r .verification.verified <<<"$tag")" != "true" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME is not signed with a key that GitHub verified ($(jq -r .verification.reason <<<"$tag"))."
+            exit 1
+          fi
+          echo "The tag $GITHUB_REF_NAME is a signed, annotated tag on $GITHUB_SHA."
+
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
@@ -229,7 +273,10 @@ jobs:
     needs: [publish, github-release]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # More than the sum of the waits of its steps, about 36 minutes at most: about 10 minutes
+    # for the GitHub release, 20 minutes until PyPI lists the files, and 6 minutes for the
+    # attestations.
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -245,13 +292,25 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh release download "$GITHUB_REF_NAME" --dir release
+          for wait in 10 30 60 0; do
+            rm -rf release
+            if timeout 120 gh release download "$GITHUB_REF_NAME" --dir release; then
+              break
+            fi
+            if [ "$wait" -eq 0 ]; then
+              echo "::error::The files of the GitHub release could not be downloaded."
+              exit 1
+            fi
+            echo "The download failed. Trying again in $wait seconds."
+            sleep "$wait"
+          done
           diff <(find release -type f -printf '%f\n' | sort) \
             <( (find dist/packages -type f -printf '%f\n'; echo SHA256SUMS) | sort)
           cmp release/SHA256SUMS dist/SHA256SUMS
           cd release && sha256sum -c SHA256SUMS
 
-      # PyPI can take a few minutes to show a new version, so the check tries again.
+      # PyPI can take a few minutes to list every file of a new version, so the check tries
+      # 20 times, 30 seconds apart. Each call waits at most 30 seconds for an answer.
       - name: Check the digests and the attestations on PyPI
         run: |
           python3 - <<'PYTHON'
@@ -269,20 +328,31 @@ jobs:
 
 
           def get(url):
-              with urllib.request.urlopen(url, timeout=30) as resp:
-                  return json.load(resp)
+              """The JSON at url. A failed call is tried again 3 times."""
+              for wait in (5, 15, 30, None):
+                  try:
+                      with urllib.request.urlopen(url, timeout=30) as resp:
+                          return json.load(resp)
+                  except (OSError, ValueError) as e:
+                      if wait is None:
+                          raise SystemExit(f"The call to {url} failed: {e}") from None
+                      print(f"The call to {url} failed: {e}. Trying again in {wait} seconds.")
+                      time.sleep(wait)
 
 
-          for attempt in range(10):
+          # Wait until PyPI lists every built file, not only until it answers.
+          files = {}
+          for attempt in range(20):
               try:
-                  files = {u["filename"]: u["digests"]["sha256"] for u in get(f"https://pypi.org/pypi/{name}/{version}/json")["urls"]}
-              except OSError as e:
-                  files = {}
+                  with urllib.request.urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=30) as resp:
+                      files = {u["filename"]: u["digests"]["sha256"] for u in json.load(resp)["urls"]}
+              except (OSError, ValueError) as e:
                   print(f"PyPI has no answer yet: {e}")
-              if files == built:
+              if set(files) >= set(built):
                   break
+              print(f"PyPI lists {sorted(files)} so far. Trying again in 30 seconds.")
               time.sleep(30)
-          else:
+          if files != built:
               raise SystemExit(f"PyPI holds {files}, not the built files {built}.")
           print(f"PyPI holds the built files: {sorted(built)}")
           for filename, digest in built.items():
