@@ -2,15 +2,18 @@
 
 This file lists the changes in each release. The version numbers follow [Semantic Versioning](https://semver.org/). Until 1.0.0, a minor release, e.g., 0.2.0, may change the database layout or the command options. A patch release holds fixes and additions that break nothing. The tool then asks you to start a new database file, and this file says so.
 
-## Unreleased
+## 0.1.25 (2026-12-01)
+
+This release adds the option `ahd --version`. It also adds a check of the version files to the release and lint workflows. No lookup result and no exit code of an existing command changes, so the tool finds the same credential as 0.1.24 in every setup. The database layout stays at version 7, and the views stay at version 9, so every file keeps working as it is.
 
 **New option**
 
-- `ahd --version` prints the name and the version of the installed tool, e.g., `ahd 0.1.24`, and exits with 0. It looks for no credential, makes no call to Adobe and makes no file. `ahd --help` lists it. The output and the exit code of every other command stay the same, also of `ahd` with no command.
+- `ahd --version` prints the name and the version of the installed tool, e.g., `ahd 0.1.25`, and exits with 0. It looks for no credential, makes no call to Adobe and makes no file. `ahd --help` lists it. The output and the exit code of every other command stay the same, also of `ahd` with no command.
 
 **For contributors**
 
 - The release workflow checks, before the build, that `known-differences.json` and `uv.lock` hold the version in `pyproject.toml`. `scripts/check_version_sync.py` makes the check and names each file that differs. The lint workflow runs it for every pull request. The tool itself does not change.
+- A release now starts only from a signed, annotated tag on a commit of `main`. Before the build, the release workflow checks with the GitHub API that GitHub verified the signature of the tag. After the install of the built wheel, it checks that the installed package has the version in `pyproject.toml`. A new verify job checks after the upload that PyPI and the GitHub release hold the same files, and that PyPI has an attestation for each file. "Release a new version" in [Development](docs/development.md#release-a-new-version) gives the full tag command, the rule for an AI coding agent and both rulesets that guard the tags.
 
 ## 0.1.24 (2026-11-30)
 
