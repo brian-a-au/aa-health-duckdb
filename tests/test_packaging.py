@@ -1,9 +1,11 @@
 """The package metadata, the README and the release workflow agree with each other."""
 
+import ast
 import fnmatch
 import re
 import subprocess
 import sys
+import textwrap
 import tomllib
 from pathlib import Path
 
@@ -137,7 +139,11 @@ GATES = {
         'grep -q "^## $PKG_VERSION "',
     ),
     "Build the wheel and the source package": ("uv build --out-dir dist/packages",),
-    "Install the wheel and run ahd": ('"$RUNNER_TEMP/try/bin/ahd" --help',),
+    "Install the wheel and run ahd": (
+        'uv venv --python 3.14 "$RUNNER_TEMP/try"\n',
+        'uv pip install --python "$RUNNER_TEMP/try" dist/packages/*.whl\n',
+        '"$RUNNER_TEMP/try/bin/ahd" --help\n',
+    ),
     "Write SHA256SUMS": ("sha256sum",),
 }
 
@@ -150,6 +156,7 @@ FAILS = {
         'if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then',
         'if ! grep -q "^## $PKG_VERSION " CHANGELOG.md; then',
     ),
+    "Install the wheel and run ahd": ('if [ "$GOT" != "$WANT" ]; then',),
 }
 
 
@@ -157,6 +164,36 @@ def _fails(step: str, condition: str) -> bool:
     """Whether the step runs condition, then prints an error and exits with 1 when it holds."""
     branch = re.escape(condition) + r'\n +echo "::error::[^\n]+"\n +exit 1\n +fi\n'
     return re.search(branch, step) is not None
+
+
+def _python(step: str) -> ast.Module:
+    """The parsed Python script that the step runs as a heredoc."""
+    [script] = re.findall(r"<<'PYTHON'\n(.*?)\n *PYTHON\n", step, re.DOTALL)
+    return ast.parse(textwrap.dedent(script))
+
+
+def _stops(tree: ast.Module, condition: str) -> bool:
+    """Whether the script has an if on condition whose branch raises SystemExit and does no more."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and ast.unparse(node.test) == condition:
+            stop = node.body[-1]
+            return (
+                len(node.body) == 1
+                and not node.orelse
+                and isinstance(stop, ast.Raise)
+                and isinstance(stop.exc, ast.Call)
+                and ast.unparse(stop.exc.func) == "SystemExit"
+            )
+    return False
+
+
+def _assigned(tree: ast.Module) -> dict[str, list[str]]:
+    """The values that the script assigns to each plain name, in the order of the script."""
+    values: dict[str, list[str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            values.setdefault(node.targets[0].id, []).append(ast.unparse(node.value))
+    return values
 
 
 def test_the_upload_needs_every_gate_and_runs_only_when_they_pass():
@@ -198,7 +235,28 @@ def test_the_installed_wheel_must_have_the_version_of_the_package():
     install = _steps(_jobs(RELEASE.read_text(encoding="utf-8"))["build"])[
         "Install the wheel and run ahd"
     ]
-    assert 'if [ "$GOT" != "$WANT" ]; then' in install and "exit 1" in install
+    lines = [line.strip() for line in install.splitlines()]
+    # WANT is the version in pyproject.toml. GOT is the version of the installed package, read
+    # with the python of the new environment, not with the python of the project.
+    assert (
+        "WANT=\"$(uv run --locked python -c 'import tomllib; print(tomllib.load(open("
+        '"pyproject.toml", "rb"))["project"]["version"])\')"'
+    ) in lines
+    assert (
+        'GOT="$("$RUNNER_TEMP/try/bin/python" -c \'from importlib.metadata import version; '
+        'print(version("aa-health-duckdb"))\')"'
+    ) in lines
+    # The environment is made and the wheel installed before the versions are read and compared.
+    order = [
+        lines.index('uv venv --python 3.14 "$RUNNER_TEMP/try"'),
+        lines.index('uv pip install --python "$RUNNER_TEMP/try" dist/packages/*.whl'),
+        next(i for i, line in enumerate(lines) if line.startswith("GOT=")),
+        lines.index('if [ "$GOT" != "$WANT" ]; then'),
+    ]
+    assert order == sorted(order)
+    # The failing branch of the comparison ends the step with an error.
+    assert "set -euo pipefail" in lines
+    assert _fails(install, 'if [ "$GOT" != "$WANT" ]; then')
 
 
 def test_the_github_release_and_the_checks_after_the_upload_follow_the_upload():
@@ -218,8 +276,34 @@ def test_the_github_release_and_the_checks_after_the_upload_follow_the_upload():
         "cd release && sha256sum -c SHA256SUMS\n",
     ):
         assert check in release, check
-    pypi = steps["Check the digests and the attestations on PyPI"]
-    assert "if files != built:" in pypi and "(filename, digest) not in subjects" in pypi
+    tree = _python(steps["Check the digests and the attestations on PyPI"])
+    # Each check that fails stops the step with an error.
+    for condition in ("files != built", "(filename, digest) not in subjects"):
+        assert _stops(tree, condition), condition
+    # The built digests come from the checked files, the listed files from the JSON of the
+    # version on PyPI, and the attestations from the provenance of each file on PyPI.
+    values = _assigned(tree)
+    assert values["built"] == [
+        "{p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in Path('dist/packages').iterdir()}"
+    ]
+    assert values["files"] == [
+        "{}",
+        "{u['filename']: u['digests']['sha256'] for u in json.load(resp)['urls']}",
+    ]
+    assert values["provenance"] == [
+        "get(f'https://pypi.org/integrity/{name}/{version}/{filename}/provenance')"
+    ]
+    [listing] = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.With)
+        and any(
+            isinstance(t, ast.Assign) and ast.unparse(t.targets[0]) == "files" for t in node.body
+        )
+    ]
+    assert [ast.unparse(item) for item in listing.items] == [
+        "urllib.request.urlopen(f'https://pypi.org/pypi/{name}/{version}/json', timeout=30) as resp"
+    ]
 
 
 def test_no_release_step_waits_for_a_person():
