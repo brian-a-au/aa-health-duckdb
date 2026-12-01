@@ -241,12 +241,30 @@ def _whole_number(low: int, high: int) -> Callable[[str], int]:
     return parse
 
 
+class _UsageWithoutVersion(argparse.HelpFormatter):
+    """The help of ahd. Its usage line leaves out --version, so the usage that ahd prints, e.g.,
+    after ahd with no command, stays as it was before the option. The help lists --version.
+    """
+
+    def add_usage(self, usage, actions, groups, prefix=None):
+        shown = [a for a in actions if "--version" not in a.option_strings]
+        super().add_usage(usage, shown, groups, prefix)
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="ahd", description="Analytics Health Dashboard as one HTML file."
+        prog="ahd",
+        description="Analytics Health Dashboard as one HTML file.",
+        formatter_class=_UsageWithoutVersion,
     )
     p.add_argument("--verbose", action="store_true", help="Log debug detail to stderr.")
     p.add_argument("--profile", dest="top_profile", metavar="NAME", help=PROFILE_HELP)
+    p.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {tool_version()}",
+        help="Print the version of ahd and exit.",
+    )
     sub = p.add_subparsers(dest="command", required=True)
 
     def common(

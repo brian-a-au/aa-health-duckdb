@@ -2,6 +2,12 @@
 
 This file lists the changes in each release. The version numbers follow [Semantic Versioning](https://semver.org/). Until 1.0.0, a minor release, e.g., 0.2.0, may change the database layout or the command options. A patch release holds fixes and additions that break nothing. The tool then asks you to start a new database file, and this file says so.
 
+## Unreleased
+
+**New option**
+
+- `ahd --version` prints the name and the version of the installed tool, e.g., `ahd 0.1.24`, and exits with 0. It looks for no credential, makes no call to Adobe and makes no file. `ahd --help` lists it. The output and the exit code of every other command stay the same, also of `ahd` with no command.
+
 ## 0.1.24 (2026-11-30)
 
 This release adds one warning and names the HTTP status in one message of `ahd check --format json`. It also corrects two docs. No lookup result and no exit code changes, so the tool finds the same credential as 0.1.23 in every setup. The database layout stays at version 7, and the views stay at version 9, so every file keeps working as it is.
