@@ -3,8 +3,9 @@ name: release
 # Publishes aa-health-duckdb to PyPI, then creates the GitHub release. It works like the release
 # workflow of sdr-visualizer:
 #
-# 1. build: lint, tests, the tag, main and changelog checks, the build, a check of the README
-#    links, an install of the built wheel, and SHA-256 sums. It keeps the files as an artifact.
+# 1. build: the version files, lint, tests, the tag, main and changelog checks, the build, a
+#    check of the README links, an install of the built wheel, and SHA-256 sums. It keeps the
+#    files as an artifact.
 # 2. publish: uploads the same files to PyPI. It runs in the "pypi" environment, which accepts
 #    only v*.*.* tags. It does not wait for an approval, so the signed tag is the release
 #    decision.
@@ -108,6 +109,11 @@ jobs:
 
       - name: Sync dependencies
         run: uv sync --locked --dev
+
+      # pyproject.toml holds the version. known-differences.json and uv.lock repeat it, and a
+      # release must not ship with a file that names another version. It runs on a dry run too.
+      - name: Check that the version files agree
+        run: uv run --locked python scripts/check_version_sync.py
 
       - name: Lint
         run: |
