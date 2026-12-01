@@ -90,7 +90,7 @@ The tool is on PyPI as [aa-health-duckdb](https://pypi.org/project/aa-health-duc
 
 1. **build** checks and builds the package:
    - checks that the tagged commit is on `main`
-   - checks with the GitHub API that the tag is an annotated tag with the pushed name, that it points to the tagged commit, and that GitHub verified its signature. A tag that is not annotated or not signed stops the release at once. Only a failed API call is tried again, at most 4 times.
+   - checks with the GitHub API that the tag is an annotated tag with the pushed name, that it points to the tagged commit, and that GitHub verified its signature. A tag that is not annotated or not signed stops the release at once. Only a failed API call is tried again, up to 3 more times, so each call is made at most 4 times.
    - runs lint and the tests
    - checks that the tag matches the version in `pyproject.toml`, and that `CHANGELOG.md` has a section for it
    - builds the wheel and the source package

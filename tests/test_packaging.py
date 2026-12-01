@@ -115,18 +115,48 @@ def _steps(job: str) -> dict[str, str]:
     return dict(zip(parts[1::2], parts[2::2], strict=True))
 
 
-# The gates before the upload, as steps of the build job. The upload needs the build job, so a
-# failed gate stops it.
+# The gates before the upload, as steps of the build job, each with the commands that make it a
+# gate. The upload needs the build job, so a failed gate stops it.
 GATES = {
-    "Check that the tagged commit is on main": "git merge-base --is-ancestor",
-    "Check that the tag is signed and annotated": '"$(jq -r .verification.verified <<<"$tag")"',
-    "Lint": "ruff check",
-    "Test": "--cov-fail-under=95",
-    "Check that the tag matches the version and the changelog": 'grep -q "^## $PKG_VERSION "',
-    "Build the wheel and the source package": "uv build --out-dir dist/packages",
-    "Install the wheel and run ahd": '"$RUNNER_TEMP/try/bin/ahd" --help',
-    "Write SHA256SUMS": "sha256sum",
+    "Check that the tagged commit is on main": (
+        'git merge-base --is-ancestor "$GITHUB_SHA" origin/main',
+    ),
+    "Check that the tag is signed and annotated": ('"$(jq -r .verification.verified <<<"$tag")"',),
+    "Lint": (
+        "uv run --locked ruff check\n",
+        "uv run --locked ruff format --check\n",
+        "uv run --locked mypy\n",
+    ),
+    "Test": ("--cov-fail-under=95",),
+    "Check that the tag matches the version and the changelog": (
+        'TAG_VERSION="${GITHUB_REF_NAME#v}"\n',
+        (
+            "PKG_VERSION=\"$(uv run --locked python -c 'import tomllib; print(tomllib.load(open("
+            '"pyproject.toml", "rb"))["project"]["version"])\')"\n'
+        ),
+        'grep -q "^## $PKG_VERSION "',
+    ),
+    "Build the wheel and the source package": ("uv build --out-dir dist/packages",),
+    "Install the wheel and run ahd": ('"$RUNNER_TEMP/try/bin/ahd" --help',),
+    "Write SHA256SUMS": ("sha256sum",),
 }
+
+# The condition of each gate whose failing branch must end the step with an error.
+FAILS = {
+    "Check that the tagged commit is on main": (
+        'if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then',
+    ),
+    "Check that the tag matches the version and the changelog": (
+        'if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then',
+        'if ! grep -q "^## $PKG_VERSION " CHANGELOG.md; then',
+    ),
+}
+
+
+def _fails(step: str, condition: str) -> bool:
+    """Whether the step runs condition, then prints an error and exits with 1 when it holds."""
+    branch = re.escape(condition) + r'\n +echo "::error::[^\n]+"\n +exit 1\n +fi\n'
+    return re.search(branch, step) is not None
 
 
 def test_the_upload_needs_every_gate_and_runs_only_when_they_pass():
@@ -134,8 +164,13 @@ def test_the_upload_needs_every_gate_and_runs_only_when_they_pass():
     jobs = _jobs(RELEASE.read_text(encoding="utf-8"))
     assert list(jobs) == ["build", "publish", "github-release", "verify"]
     build = _steps(jobs["build"])
-    for name, command in GATES.items():
-        assert command in build[name], name
+    for name, commands in GATES.items():
+        for command in commands:
+            assert command in build[name], (name, command)
+    for name, conditions in FAILS.items():
+        assert "set -euo pipefail" in build[name], name
+        for condition in conditions:
+            assert _fails(build[name], condition), (name, condition)
     # A gate that only warns, or that is skipped for a tag, would not stop the upload.
     assert "continue-on-error" not in RELEASE.read_text(encoding="utf-8")
     for name in GATES:
@@ -152,6 +187,8 @@ def test_the_upload_needs_every_gate_and_runs_only_when_they_pass():
         "Check the SHA-256 sums",
         "Upload to PyPI",
     ]
+    sums = _steps(publish)["Check the SHA-256 sums"]
+    assert "run: cd dist/packages && sha256sum -c ../SHA256SUMS\n" in sums
     # No condition such as always() lets a job run after a failed or skipped gate.
     for job in jobs.values():
         assert "always()" not in job and "failure()" not in job and "cancelled()" not in job
@@ -171,10 +208,16 @@ def test_the_github_release_and_the_checks_after_the_upload_follow_the_upload():
     assert re.search(r"^    needs: \[publish, github-release\]$", verify, re.MULTILINE)
     assert re.search(r"^    permissions:\n      contents: read$", verify, re.MULTILINE)
     steps = _steps(verify)
-    assert (
-        "cmp release/SHA256SUMS dist/SHA256SUMS"
-        in steps["Check that the GitHub release holds the same files"]
-    )
+    release = steps["Check that the GitHub release holds the same files"]
+    # The release holds exactly the built files and SHA256SUMS, with the same sums.
+    for check in (
+        "set -euo pipefail\n",
+        "diff <(find release -type f -printf '%f\\n' | sort) \\\n",
+        "<( (find dist/packages -type f -printf '%f\\n'; echo SHA256SUMS) | sort)\n",
+        "cmp release/SHA256SUMS dist/SHA256SUMS\n",
+        "cd release && sha256sum -c SHA256SUMS\n",
+    ):
+        assert check in release, check
     pypi = steps["Check the digests and the attestations on PyPI"]
     assert "if files != built:" in pypi and "(filename, digest) not in subjects" in pypi
 
