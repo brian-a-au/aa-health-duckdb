@@ -1,9 +1,11 @@
 """The package metadata, the README and the release workflow agree with each other."""
 
+import ast
 import fnmatch
 import re
 import subprocess
 import sys
+import textwrap
 import tomllib
 from pathlib import Path
 
@@ -46,8 +48,9 @@ def test_the_release_workflow_matches_the_pypi_publisher():
     assert 'tags:\n      - "v*.*.*"' in workflow and "workflow_dispatch:" in workflow
     assert "environment: pypi" in workflow and "id-token: write" in workflow
     assert "pypa/gh-action-pypi-publish@" in workflow
-    # The upload and the GitHub release run only for a pushed tag, never for a dry run.
-    assert workflow.count("if: github.event_name == 'push'") == 2
+    # The tag, signature and main checks, the upload and the check after it run only for a pushed tag,
+    # never for a dry run. The GitHub release needs the upload, so it never runs in a dry run.
+    assert workflow.count("if: github.event_name == 'push'") == 5
 
 
 def test_codeql_scans_python_javascript_and_the_workflows():
@@ -96,3 +99,271 @@ def test_the_source_package_holds_the_files_its_tests_read():
     for needed in (*needed_files, "docs/showcase.png"):
         assert (ROOT / needed).exists()
         assert not any(fnmatch.fnmatch(needed, pattern) for pattern in excluded), needed
+
+
+RELEASE = ROOT / ".github" / "workflows" / "release.yml"
+
+
+def _jobs(text: str) -> dict[str, str]:
+    """The text of each job of a workflow, by the name of the job."""
+    body = text.split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([\w-]+):\n", body, flags=re.MULTILINE)
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
+
+
+def _steps(job: str) -> dict[str, str]:
+    """The text of each named step of a job, by its name."""
+    parts = re.split(r"^      - name: (.+)\n", job, flags=re.MULTILINE)
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
+
+
+# The gates before the upload, as steps of the build job, each with the commands that make it a
+# gate. The upload needs the build job, so a failed gate stops it.
+GATES = {
+    "Check that the tagged commit is on main": (
+        'git merge-base --is-ancestor "$GITHUB_SHA" origin/main',
+    ),
+    "Check that the tag is signed and annotated": ('"$(jq -r .verification.verified <<<"$tag")"',),
+    "Lint": (
+        "uv run --locked ruff check\n",
+        "uv run --locked ruff format --check\n",
+        "uv run --locked mypy\n",
+    ),
+    "Test": ("--cov-fail-under=95",),
+    "Check that the tag matches the version and the changelog": (
+        'TAG_VERSION="${GITHUB_REF_NAME#v}"\n',
+        (
+            "PKG_VERSION=\"$(uv run --locked python -c 'import tomllib; print(tomllib.load(open("
+            '"pyproject.toml", "rb"))["project"]["version"])\')"\n'
+        ),
+        'grep -q "^## $PKG_VERSION "',
+    ),
+    "Build the wheel and the source package": ("uv build --out-dir dist/packages",),
+    "Install the wheel and run ahd": (
+        'uv venv --python 3.14 "$RUNNER_TEMP/try"\n',
+        'uv pip install --python "$RUNNER_TEMP/try" dist/packages/*.whl\n',
+        '"$RUNNER_TEMP/try/bin/ahd" --help\n',
+    ),
+    "Write SHA256SUMS": ("sha256sum",),
+}
+
+# The condition of each gate whose failing branch must end the step with an error.
+FAILS = {
+    "Check that the tagged commit is on main": (
+        'if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then',
+    ),
+    "Check that the tag matches the version and the changelog": (
+        'if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then',
+        'if ! grep -q "^## $PKG_VERSION " CHANGELOG.md; then',
+    ),
+    "Install the wheel and run ahd": ('if [ "$GOT" != "$WANT" ]; then',),
+}
+
+
+def _fails(step: str, condition: str) -> bool:
+    """Whether the step runs condition, then prints an error and exits with 1 when it holds."""
+    branch = re.escape(condition) + r'\n +echo "::error::[^\n]+"\n +exit 1\n +fi\n'
+    return re.search(branch, step) is not None
+
+
+def _python(step: str) -> ast.Module:
+    """The parsed Python script that the step runs as a heredoc."""
+    [script] = re.findall(r"<<'PYTHON'\n(.*?)\n *PYTHON\n", step, re.DOTALL)
+    return ast.parse(textwrap.dedent(script))
+
+
+def _stops(tree: ast.Module, condition: str) -> bool:
+    """Whether the script has an if on condition whose branch raises SystemExit and does no more."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and ast.unparse(node.test) == condition:
+            stop = node.body[-1]
+            return (
+                len(node.body) == 1
+                and not node.orelse
+                and isinstance(stop, ast.Raise)
+                and isinstance(stop.exc, ast.Call)
+                and ast.unparse(stop.exc.func) == "SystemExit"
+            )
+    return False
+
+
+def _assigned(tree: ast.Module) -> dict[str, list[str]]:
+    """The values that the script assigns to each plain name, in the order of the script."""
+    values: dict[str, list[str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            values.setdefault(node.targets[0].id, []).append(ast.unparse(node.value))
+    return values
+
+
+def test_the_upload_needs_every_gate_and_runs_only_when_they_pass():
+    """The signed tag publishes with no approval, so the workflow itself holds every gate."""
+    jobs = _jobs(RELEASE.read_text(encoding="utf-8"))
+    assert list(jobs) == ["build", "publish", "github-release", "verify"]
+    build = _steps(jobs["build"])
+    for name, commands in GATES.items():
+        for command in commands:
+            assert command in build[name], (name, command)
+    for name, conditions in FAILS.items():
+        assert "set -euo pipefail" in build[name], name
+        for condition in conditions:
+            assert _fails(build[name], condition), (name, condition)
+    # A gate that only warns, or that is skipped for a tag, would not stop the upload.
+    assert "continue-on-error" not in RELEASE.read_text(encoding="utf-8")
+    for name in GATES:
+        step_if = re.findall(r"^        if: (.+)$", build[name], re.MULTILINE)
+        assert step_if in ([], ["github.event_name == 'push'"]), name
+    assert "fetch-depth: 0" in jobs["build"]
+    publish = jobs["publish"]
+    assert re.search(r"^    needs: build$", publish, re.MULTILINE)
+    assert re.search(r"^    if: github.event_name == 'push'$", publish, re.MULTILINE)
+    assert re.search(r"^    environment: pypi$", publish, re.MULTILINE)
+    # The upload checks that it has the files that build checked.
+    assert list(_steps(publish)) == [
+        "Fetch the checked files",
+        "Check the SHA-256 sums",
+        "Upload to PyPI",
+    ]
+    sums = _steps(publish)["Check the SHA-256 sums"]
+    assert "run: cd dist/packages && sha256sum -c ../SHA256SUMS\n" in sums
+    # No condition such as always() lets a job run after a failed or skipped gate.
+    for job in jobs.values():
+        assert "always()" not in job and "failure()" not in job and "cancelled()" not in job
+
+
+def test_the_installed_wheel_must_have_the_version_of_the_package():
+    install = _steps(_jobs(RELEASE.read_text(encoding="utf-8"))["build"])[
+        "Install the wheel and run ahd"
+    ]
+    lines = [line.strip() for line in install.splitlines()]
+    # WANT is the version in pyproject.toml. GOT is the version of the installed package, read
+    # with the python of the new environment, not with the python of the project.
+    assert (
+        "WANT=\"$(uv run --locked python -c 'import tomllib; print(tomllib.load(open("
+        '"pyproject.toml", "rb"))["project"]["version"])\')"'
+    ) in lines
+    assert (
+        'GOT="$("$RUNNER_TEMP/try/bin/python" -c \'from importlib.metadata import version; '
+        'print(version("aa-health-duckdb"))\')"'
+    ) in lines
+    # The environment is made and the wheel installed before the versions are read and compared.
+    order = [
+        lines.index('uv venv --python 3.14 "$RUNNER_TEMP/try"'),
+        lines.index('uv pip install --python "$RUNNER_TEMP/try" dist/packages/*.whl'),
+        next(i for i, line in enumerate(lines) if line.startswith("GOT=")),
+        lines.index('if [ "$GOT" != "$WANT" ]; then'),
+    ]
+    assert order == sorted(order)
+    # The failing branch of the comparison ends the step with an error.
+    assert "set -euo pipefail" in lines
+    assert _fails(install, 'if [ "$GOT" != "$WANT" ]; then')
+
+
+def test_the_github_release_and_the_checks_after_the_upload_follow_the_upload():
+    jobs = _jobs(RELEASE.read_text(encoding="utf-8"))
+    assert re.search(r"^    needs: publish$", jobs["github-release"], re.MULTILINE)
+    verify = jobs["verify"]
+    assert re.search(r"^    needs: \[publish, github-release\]$", verify, re.MULTILINE)
+    assert re.search(r"^    permissions:\n      contents: read$", verify, re.MULTILINE)
+    steps = _steps(verify)
+    release = steps["Check that the GitHub release holds the same files"]
+    # The release holds exactly the built files and SHA256SUMS, with the same sums.
+    for check in (
+        "set -euo pipefail\n",
+        "diff <(find release -type f -printf '%f\\n' | sort) \\\n",
+        "<( (find dist/packages -type f -printf '%f\\n'; echo SHA256SUMS) | sort)\n",
+        "cmp release/SHA256SUMS dist/SHA256SUMS\n",
+        "cd release && sha256sum -c SHA256SUMS\n",
+    ):
+        assert check in release, check
+    tree = _python(steps["Check the digests and the attestations on PyPI"])
+    # Each check that fails stops the step with an error.
+    for condition in ("files != built", "(filename, digest) not in subjects"):
+        assert _stops(tree, condition), condition
+    # The built digests come from the checked files, the listed files from the JSON of the
+    # version on PyPI, and the attestations from the provenance of each file on PyPI.
+    values = _assigned(tree)
+    assert values["built"] == [
+        "{p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in Path('dist/packages').iterdir()}"
+    ]
+    assert values["files"] == [
+        "{}",
+        "{u['filename']: u['digests']['sha256'] for u in json.load(resp)['urls']}",
+    ]
+    assert values["provenance"] == [
+        "get(f'https://pypi.org/integrity/{name}/{version}/{filename}/provenance')"
+    ]
+    [listing] = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.With)
+        and any(
+            isinstance(t, ast.Assign) and ast.unparse(t.targets[0]) == "files" for t in node.body
+        )
+    ]
+    assert [ast.unparse(item) for item in listing.items] == [
+        "urllib.request.urlopen(f'https://pypi.org/pypi/{name}/{version}/json', timeout=30) as resp"
+    ]
+
+
+def test_no_release_step_waits_for_a_person():
+    """The docs say that the tag push publishes, and tell no one to approve anything."""
+    text = (ROOT / "docs" / "development.md").read_text(encoding="utf-8")
+    release = text.split("## Release a new version", 1)[1].split("\n## ", 1)[0]
+    assert 'git tag -s v0.2.0 -m "Release v0.2.0"' in release
+    assert "publishes to PyPI with no further approval" in release
+    for word in ("approve", "reviewer"):
+        assert word not in release.lower(), word
+
+
+def test_the_signed_tag_gate_cannot_be_left_out_or_skipped():
+    """The gate reads the tag with the GitHub API and the workflow token, so it needs no key."""
+    text = RELEASE.read_text(encoding="utf-8")
+    # A step that is commented out is not a step, so no line may hide one.
+    assert not re.search(r"^\s*#.*(- name:|run:|if:)", text, re.MULTILINE)
+    build = _steps(_jobs(text)["build"])
+    names = list(build)
+    gate = build["Check that the tag is signed and annotated"]
+    # It comes before the build, so a tag that fails it never reaches the upload.
+    assert names.index("Check that the tag is signed and annotated") < names.index(
+        "Build the wheel and the source package"
+    )
+    assert re.findall(r"^        if: (.+)$", gate, re.MULTILINE) == ["github.event_name == 'push'"]
+    assert "GH_TOKEN: ${{ github.token }}" in gate
+    for check in (
+        '"repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME"',
+        '"$(jq -r .object.type <<<"$ref")" != "tag"',
+        '"$(jq -r .tag <<<"$tag")" != "$GITHUB_REF_NAME"',
+        '"$(jq -r .object.sha <<<"$tag")" != "$GITHUB_SHA"',
+        '"$(jq -r .verification.verified <<<"$tag")" != "true"',
+    ):
+        assert check in gate, check
+    # Only a failed API call is tried again, a bounded number of times, each with a time limit.
+    assert "for wait in 5 15 30 0; do" in gate and 'timeout 30 gh api "$1"' in gate
+    assert gate.count("exit 1") == 4
+
+
+def test_the_checks_after_the_upload_are_bounded_and_end_before_the_job_times_out():
+    verify = _jobs(RELEASE.read_text(encoding="utf-8"))["verify"]
+    [minutes] = re.findall(r"^    timeout-minutes: (\d+)$", verify, re.MULTILINE)
+    steps = _steps(verify)
+    release = steps["Check that the GitHub release holds the same files"]
+    assert "for wait in 10 30 60 0; do" in release
+    assert 'timeout 120 gh release download "$GITHUB_REF_NAME"' in release
+    pypi = steps["Check the digests and the attestations on PyPI"]
+    assert "for attempt in range(20):" in pypi and "time.sleep(30)" in pypi
+    assert "if set(files) >= set(built):" in pypi and "if files != built:" in pypi
+    assert pypi.count("timeout=30") == 2 and "for wait in (5, 15, 30, None):" in pypi
+    files = 2
+    download = 4 * 120 + 10 + 30 + 60
+    listing = 20 * (30 + 30)
+    attestations = files * (4 * 30 + 5 + 15 + 30)
+    assert int(minutes) * 60 > download + listing + attestations
+
+
+def test_the_docs_say_how_to_recover_after_the_upload():
+    text = (ROOT / "docs" / "development.md").read_text(encoding="utf-8")
+    recovery = text.split("### When a job fails after the upload", 1)[1].split("\n## ", 1)[0]
+    assert '"Re-run failed jobs"' in recovery and 'Do not choose "Re-run all jobs"' in recovery
+    assert "PyPI refuses a file that it already holds" in recovery
+    assert "has not yet been used in a real release of this repository" in recovery

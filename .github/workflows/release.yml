@@ -3,12 +3,15 @@ name: release
 # Publishes aa-health-duckdb to PyPI, then creates the GitHub release. It works like the release
 # workflow of sdr-visualizer:
 #
-# 1. build: lint, tests, the tag and changelog checks, the build, a check of the README links,
-#    an install of the built wheel, and SHA-256 sums. It keeps the files as an artifact.
+# 1. build: lint, tests, the tag, main and changelog checks, the build, a check of the README
+#    links, an install of the built wheel, and SHA-256 sums. It keeps the files as an artifact.
 # 2. publish: uploads the same files to PyPI. It runs in the "pypi" environment, which accepts
-#    only v*.*.* tags. It does not wait for an approval.
+#    only v*.*.* tags. It does not wait for an approval, so the signed tag is the release
+#    decision.
 # 3. github-release: creates the GitHub release with the files, the sums and the changelog
 #    section as notes.
+# 4. verify: checks that PyPI and the GitHub release hold the built files, and that PyPI has an
+#    attestation for each file.
 #
 # PyPI trusted publishing gives the upload a short-lived credential, so no PyPI token is stored.
 # PyPI trusts: owner=brian-a-au repository=aa-health-duckdb workflow=release.yml
@@ -36,6 +39,62 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          # The whole history of main, so that the next step can find the tagged commit on it.
+          fetch-depth: 0
+
+      # A release comes only from a commit that a pull request merged into main.
+      - name: Check that the tagged commit is on main
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tag $GITHUB_REF_NAME points to $GITHUB_SHA, which is not on main."
+            exit 1
+          fi
+
+      # The tag is the release decision, so it must be a signed, annotated tag on this commit.
+      # GitHub checks the signature, and the API gives the result. A tag that is not annotated
+      # or not signed fails at once. Only a failed API call is tried again.
+      - name: Check that the tag is signed and annotated
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api() {
+            local out
+            for wait in 5 15 30 0; do
+              if out="$(timeout 30 gh api "$1")"; then
+                printf '%s' "$out"
+                return 0
+              fi
+              if [ "$wait" -gt 0 ]; then
+                echo "The call to $1 failed. Trying again in $wait seconds." >&2
+                sleep "$wait"
+              fi
+            done
+            echo "::error::The call to $1 failed 4 times." >&2
+            return 1
+          }
+          ref="$(api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME")"
+          if [ "$(jq -r .object.type <<<"$ref")" != "tag" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME is not an annotated tag."
+            exit 1
+          fi
+          tag="$(api "repos/$GITHUB_REPOSITORY/git/tags/$(jq -r .object.sha <<<"$ref")")"
+          if [ "$(jq -r .tag <<<"$tag")" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag object is named $(jq -r .tag <<<"$tag"), not $GITHUB_REF_NAME."
+            exit 1
+          fi
+          if [ "$(jq -r .object.sha <<<"$tag")" != "$GITHUB_SHA" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not point to $GITHUB_SHA."
+            exit 1
+          fi
+          if [ "$(jq -r .verification.verified <<<"$tag")" != "true" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME is not signed with a key that GitHub verified ($(jq -r .verification.reason <<<"$tag"))."
+            exit 1
+          fi
+          echo "The tag $GITHUB_REF_NAME is a signed, annotated tag on $GITHUB_SHA."
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -131,7 +190,14 @@ jobs:
           uv venv --python 3.14 "$RUNNER_TEMP/try"
           uv pip install --python "$RUNNER_TEMP/try" dist/packages/*.whl
           "$RUNNER_TEMP/try/bin/ahd" --help
-          "$RUNNER_TEMP/try/bin/python" -c 'from importlib.metadata import version; print(version("aa-health-duckdb"))'
+          # ahd has no --version option, so the version comes from the installed package.
+          WANT="$(uv run --locked python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          GOT="$("$RUNNER_TEMP/try/bin/python" -c 'from importlib.metadata import version; print(version("aa-health-duckdb"))')"
+          if [ "$GOT" != "$WANT" ]; then
+            echo "::error::The installed wheel has the version $GOT, not $WANT."
+            exit 1
+          fi
+          echo "The installed wheel has the version $GOT."
           "$RUNNER_TEMP/try/bin/python" -I scripts/check_wheel.py "$RUNNER_TEMP/check"
 
       - name: Write SHA256SUMS
@@ -199,3 +265,102 @@ jobs:
             dist/packages/*.whl
             dist/packages/*.tar.gz
             dist/SHA256SUMS
+
+  # After the upload: PyPI and the GitHub release must hold the files that build made and
+  # checked. A failure here comes after the upload, so it cannot stop the release. It shows that
+  # the published files differ from the checked ones, and the run fails.
+  verify:
+    needs: [publish, github-release]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    # More than the sum of the waits of its steps, about 36 minutes at most: about 10 minutes
+    # for the GitHub release, 20 minutes until PyPI lists the files, and 6 minutes for the
+    # attestations.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Fetch the checked files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dist
+          path: dist
+
+      - name: Check that the GitHub release holds the same files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for wait in 10 30 60 0; do
+            rm -rf release
+            if timeout 120 gh release download "$GITHUB_REF_NAME" --dir release; then
+              break
+            fi
+            if [ "$wait" -eq 0 ]; then
+              echo "::error::The files of the GitHub release could not be downloaded."
+              exit 1
+            fi
+            echo "The download failed. Trying again in $wait seconds."
+            sleep "$wait"
+          done
+          diff <(find release -type f -printf '%f\n' | sort) \
+            <( (find dist/packages -type f -printf '%f\n'; echo SHA256SUMS) | sort)
+          cmp release/SHA256SUMS dist/SHA256SUMS
+          cd release && sha256sum -c SHA256SUMS
+
+      # PyPI can take a few minutes to list every file of a new version, so the check tries
+      # 20 times, 30 seconds apart. Each call waits at most 30 seconds for an answer.
+      - name: Check the digests and the attestations on PyPI
+        run: |
+          python3 - <<'PYTHON'
+          import base64
+          import hashlib
+          import json
+          import os
+          import time
+          import urllib.request
+          from pathlib import Path
+
+          name = "aa-health-duckdb"
+          version = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          built = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in Path("dist/packages").iterdir()}
+
+
+          def get(url):
+              """The JSON at url. A failed call is tried again 3 times."""
+              for wait in (5, 15, 30, None):
+                  try:
+                      with urllib.request.urlopen(url, timeout=30) as resp:
+                          return json.load(resp)
+                  except (OSError, ValueError) as e:
+                      if wait is None:
+                          raise SystemExit(f"The call to {url} failed: {e}") from None
+                      print(f"The call to {url} failed: {e}. Trying again in {wait} seconds.")
+                      time.sleep(wait)
+
+
+          # Wait until PyPI lists every built file, not only until it answers.
+          files = {}
+          for attempt in range(20):
+              try:
+                  with urllib.request.urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=30) as resp:
+                      files = {u["filename"]: u["digests"]["sha256"] for u in json.load(resp)["urls"]}
+              except (OSError, ValueError) as e:
+                  print(f"PyPI has no answer yet: {e}")
+              if set(files) >= set(built):
+                  break
+              print(f"PyPI lists {sorted(files)} so far. Trying again in 30 seconds.")
+              time.sleep(30)
+          if files != built:
+              raise SystemExit(f"PyPI holds {files}, not the built files {built}.")
+          print(f"PyPI holds the built files: {sorted(built)}")
+          for filename, digest in built.items():
+              provenance = get(f"https://pypi.org/integrity/{name}/{version}/{filename}/provenance")
+              attestations = [a for b in provenance.get("attestation_bundles", []) for a in b["attestations"]]
+              statements = [json.loads(base64.b64decode(a["envelope"]["statement"])) for a in attestations]
+              subjects = [(s["name"], s["digest"]["sha256"]) for st in statements for s in st["subject"]]
+              if (filename, digest) not in subjects:
+                  raise SystemExit(f"PyPI has no attestation for {filename} with the built digest.")
+              print(f"PyPI has an attestation for {filename} ({digest}).")
+          PYTHON

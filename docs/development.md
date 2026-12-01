@@ -86,18 +86,23 @@ Run it before the change to see the problem, and again after the change to see i
 
 ## Release a new version
 
-The tool is on PyPI as [aa-health-duckdb](https://pypi.org/project/aa-health-duckdb/). Pushing a tag `vX.Y.Z` starts `.github/workflows/release.yml`. It works like the release workflow of sdr-visualizer, and has three jobs:
+The tool is on PyPI as [aa-health-duckdb](https://pypi.org/project/aa-health-duckdb/). Pushing a signed tag `vX.Y.Z` starts `.github/workflows/release.yml`. The tag push publishes to PyPI with no further approval, so the tag is the release decision. Push it only after the maintainer gave the go for that exact merge commit. The workflow works like the release workflow of sdr-visualizer, and has four jobs:
 
 1. **build** checks and builds the package:
+   - checks that the tagged commit is on `main`
+   - checks with the GitHub API that the tag is an annotated tag with the pushed name, that it points to the tagged commit, and that GitHub verified its signature. A tag that is not annotated or not signed stops the release at once. Only a failed API call is tried again, up to 3 more times, so each call is made at most 4 times.
    - runs lint and the tests
    - checks that the tag matches the version in `pyproject.toml`, and that `CHANGELOG.md` has a section for it
    - builds the wheel and the source package
    - checks that every link in the README is a full web address, so the links work on PyPI
-   - installs the wheel in a new environment and runs `ahd --help`
+   - installs the wheel in a new environment, runs `ahd --help`, and checks that the installed package has the version in `pyproject.toml`. `ahd` has no `--version` option, so the check reads the version of the installed package.
    - runs `scripts/check_wheel.py` with the installed wheel. It makes a database with one run of made-up data, and runs `ahd runs`, `ahd alerts` and `ahd render` on it. So the release stops when the wheel lacks `views.sql`, the template or the page files. It needs no credential and no network.
    - writes SHA-256 sums
 2. **publish** uploads the same files to PyPI with trusted publishing, so no PyPI token is stored anywhere. It runs in the `pypi` environment, which accepts only tags `v*.*.*`. It does not wait for an approval, so a pushed tag goes to PyPI as soon as the build job passes. PyPI trusts this publisher: owner `brian-a-au`, repository `aa-health-duckdb`, workflow `release.yml` and environment `pypi`.
-3. **github-release** creates the GitHub release with the files, the sums and the changelog section as its notes.
+3. **github-release** creates the GitHub release with the files, the sums and the changelog section as its notes. It runs only after the upload.
+4. **verify** checks the release after the upload. The GitHub release must hold the built files and `SHA256SUMS`, with the same sums. PyPI must hold the same files with the same SHA-256 digests, and an attestation for each file. PyPI can take a few minutes to list every file of a new version, so the check tries 20 times, 30 seconds apart. Every network call of the job has a time limit, and a failed call is tried again a few times. A failure here comes after the upload, so it cannot stop the release. It shows that the published files differ from the checked ones.
+
+A gate is a step of the build job. A failed gate fails the build job, and then the upload and the later jobs do not run. `tests/test_packaging.py` checks that the upload needs the build job and that each gate is in it.
 
 To release:
 
@@ -105,18 +110,30 @@ To release:
 2. If the release changes how the tool reads Adobe, e.g., a changed expansion, run the [live check](#check-a-change-against-adobe) on the branch before you merge. Use one suite that the change touches, and send no other request to that suite before the check. Write the result in the pull request as counts, without the suite ID or component names, because the repository is public. Do not release while the script reports a NULL that the change should fill.
 3. Merge the pull request with `gh pr merge --merge`, and wait for the checks on `main` to pass.
 4. Optionally, open the release workflow on GitHub and choose "Run workflow". It runs the build job only, as a dry run, and uploads nothing. Nothing waits for an approval after the tag, so this is the last check before the upload.
-5. Tag the merge commit on `main` and push the tag:
+5. Get the maintainer's go for the merge commit, by its hash. The tag push publishes to PyPI with no further approval.
+6. Make a signed, annotated tag on the merge commit on `main`, and push only that tag:
 
    ```
    git switch main && git pull
-   git tag v0.2.0
+   git tag -s v0.2.0 -m "Release v0.2.0"
+   git tag -v v0.2.0
    git push origin v0.2.0
    ```
 
-6. Watch the run in the Actions tab. The upload starts as soon as the build job passes.
-7. Check the page on PyPI and the GitHub release. Try the release from a clean shell: `uvx --from aa-health-duckdb ahd --help`.
+7. Watch the run in the Actions tab. The upload starts as soon as the build job passes, and the verify job checks the result.
+8. Check the page on PyPI and the GitHub release. Try the release from a clean shell: `uvx --from aa-health-duckdb ahd --help`.
 
 Release tags cannot be deleted or moved. PyPI never accepts the same version twice, so a mistake needs a new version.
+
+### When a job fails after the upload
+
+When **publish** passed and **github-release** or **verify** failed, the package is on PyPI already. Read the log of the failed job first.
+
+- If the cause was outside the files, e.g., a network error or a GitHub outage, open the run and choose "Re-run failed jobs". It runs only the failed job and the jobs after it, with the files that the build job kept.
+- Do not choose "Re-run all jobs". It runs **publish** again, and PyPI refuses a file that it already holds. So **publish** fails, and the jobs after it do not run.
+- If **verify** says that PyPI or the GitHub release holds other files than the build made, do not run anything again. Find out why, and fix it with a new version.
+
+This recovery has not yet been used in a real release of this repository.
 
 ## Remake the slideshow
 
