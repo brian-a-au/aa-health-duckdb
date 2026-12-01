@@ -109,6 +109,22 @@ def test_a_pyproject_without_a_version_fails(sync, tmp_path):
     assert sync.problems(tmp_path) == ["pyproject.toml: the project table has no version"]
 
 
+def test_a_pyproject_whose_project_is_not_a_table_fails(sync, tmp_path):
+    write(tmp_path)
+    (tmp_path / "pyproject.toml").write_text('project = "1.2.3"\n', encoding="utf-8")
+    assert sync.problems(tmp_path) == ["pyproject.toml: the project table has no version"]
+    assert sync.main(["--root", str(tmp_path)]) == 1
+
+
+def test_a_lock_whose_package_is_not_a_list_fails(sync, tmp_path):
+    write(tmp_path)
+    (tmp_path / "uv.lock").write_text('version = 1\npackage = "1.2.3"\n', encoding="utf-8")
+    assert sync.problems(tmp_path) == [
+        "uv.lock: the file has no version for the package aa-health-duckdb"
+    ]
+    assert sync.main(["--root", str(tmp_path)]) == 1
+
+
 @pytest.mark.parametrize(
     ("name", "text", "problem"),
     [

@@ -391,6 +391,11 @@ def _skip_step(text: str) -> str:
     return text.replace(line, line + "        if: false\n")
 
 
+def _allow_failure(text: str) -> str:
+    line = f"      - name: {VERSION_GATE}\n"
+    return text.replace(line, line + "        continue-on-error: true\n")
+
+
 def _move_after_build(text: str) -> str:
     start = text.index(f"      - name: {VERSION_GATE}\n")
     end = text.index("      - name: ", start + 1)
@@ -401,7 +406,7 @@ def _move_after_build(text: str) -> str:
 
 @pytest.mark.parametrize(
     "change",
-    [_remove_step, _comment_out_step, _skip_step, _move_after_build],
+    [_remove_step, _comment_out_step, _skip_step, _allow_failure, _move_after_build],
     ids=lambda f: f.__name__,
 )
 def test_the_version_gate_check_fails_without_the_gate(change):

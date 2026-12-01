@@ -50,7 +50,8 @@ def _toml(path: Path) -> dict:
 
 def package_version(root: Path) -> str:
     """The version in the project table of pyproject.toml."""
-    version = _toml(root / "pyproject.toml").get("project", {}).get("version")
+    project = _toml(root / "pyproject.toml").get("project")
+    version = project.get("version") if isinstance(project, dict) else None
     if not isinstance(version, str) or not version:
         raise VersionError("pyproject.toml: the project table has no version")
     return version
@@ -71,7 +72,9 @@ def known_differences_version(root: Path) -> str:
 
 def lock_version(root: Path) -> str:
     """The version of this package in uv.lock."""
-    packages = _toml(root / "uv.lock").get("package", [])
+    packages = _toml(root / "uv.lock").get("package")
+    if not isinstance(packages, list):
+        packages = []
     versions = [p.get("version") for p in packages if isinstance(p, dict) and p.get("name") == NAME]
     if len(versions) != 1 or not isinstance(versions[0], str) or not versions[0]:
         raise VersionError(f"uv.lock: the file has no version for the package {NAME}")
