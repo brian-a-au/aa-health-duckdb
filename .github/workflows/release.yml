@@ -190,7 +190,7 @@ jobs:
           uv venv --python 3.14 "$RUNNER_TEMP/try"
           uv pip install --python "$RUNNER_TEMP/try" dist/packages/*.whl
           "$RUNNER_TEMP/try/bin/ahd" --help
-          # ahd has no --version option, so the version comes from the installed package.
+          # ahd --version prints the same version. The check reads it from the installed package with Python.
           WANT="$(uv run --locked python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
           GOT="$("$RUNNER_TEMP/try/bin/python" -c 'from importlib.metadata import version; print(version("aa-health-duckdb"))')"
           if [ "$GOT" != "$WANT" ]; then
