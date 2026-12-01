@@ -2,7 +2,9 @@
 
 This file lists the changes in each release. The version numbers follow [Semantic Versioning](https://semver.org/). Until 1.0.0, a minor release, e.g., 0.2.0, may change the database layout or the command options. A patch release holds fixes and additions that break nothing. The tool then asks you to start a new database file, and this file says so.
 
-## Unreleased
+## 0.1.24 (2026-11-30)
+
+This release adds one warning and names the HTTP status in one message of `ahd check --format json`. It also corrects two docs. No lookup result and no exit code changes, so the tool finds the same credential as 0.1.23 in every setup. The database layout stays at version 7, and the views stay at version 9, so every file keeps working as it is.
 
 **Changes**
 
@@ -12,11 +14,12 @@ This file lists the changes in each release. The version numbers follow [Semanti
 **Docs**
 
 - The notice table in [Configuration](docs/configuration.md#notices-and-warnings) now gives a fix for `mixed_sources` that works with `--config`. It said before to set all four `AHD_` variables, which stops the command when `--config` is given. With `--config`, unset the `AHD_` variables instead.
-- The first paragraph of the 0.1.23 entry below said that every setup that worked before finds the same credential. A profile name of 65 characters or more, or one that ends with a line break, is now refused. The paragraph now says so.
+- The first paragraph of the 0.1.23 entry below said that every setup that worked before finds the same credential. That was not right. Since 0.1.23, a profile name of 65 characters or more is refused, and so is a profile name that ends with a line break. Both worked in 0.1.22. The paragraph of 0.1.23 now says so.
 
 **For contributors**
 
 - `known-differences.json` now lists two parts of rule L2.5 that the tool does not meet. One is the name in `--company` that matches more than one company. The other is `ahd check --format json`, which prints no JSON when it finds no credential. The live test schema of version 1 of the standard has no shape for that run.
+- `tests/standard_cases` holds a new copy of the shared cases, from the standard's commit ba04324. Only `codes-v1.json` changed. It names four more notice codes, and `ahd` prints none of them.
 
 ## 0.1.23 (2026-11-29)
 
