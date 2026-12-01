@@ -46,8 +46,9 @@ def test_the_release_workflow_matches_the_pypi_publisher():
     assert 'tags:\n      - "v*.*.*"' in workflow and "workflow_dispatch:" in workflow
     assert "environment: pypi" in workflow and "id-token: write" in workflow
     assert "pypa/gh-action-pypi-publish@" in workflow
-    # The upload and the GitHub release run only for a pushed tag, never for a dry run.
-    assert workflow.count("if: github.event_name == 'push'") == 2
+    # The tag and main checks, the upload and the check after it run only for a pushed tag,
+    # never for a dry run. The GitHub release needs the upload, so it never runs in a dry run.
+    assert workflow.count("if: github.event_name == 'push'") == 4
 
 
 def test_codeql_scans_python_javascript_and_the_workflows():
@@ -96,3 +97,92 @@ def test_the_source_package_holds_the_files_its_tests_read():
     for needed in (*needed_files, "docs/showcase.png"):
         assert (ROOT / needed).exists()
         assert not any(fnmatch.fnmatch(needed, pattern) for pattern in excluded), needed
+
+
+RELEASE = ROOT / ".github" / "workflows" / "release.yml"
+
+
+def _jobs(text: str) -> dict[str, str]:
+    """The text of each job of a workflow, by the name of the job."""
+    body = text.split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([\w-]+):\n", body, flags=re.MULTILINE)
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
+
+
+def _steps(job: str) -> dict[str, str]:
+    """The text of each named step of a job, by its name."""
+    parts = re.split(r"^      - name: (.+)\n", job, flags=re.MULTILINE)
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
+
+
+# The gates before the upload, as steps of the build job. The upload needs the build job, so a
+# failed gate stops it.
+GATES = {
+    "Check that the tagged commit is on main": "git merge-base --is-ancestor",
+    "Lint": "ruff check",
+    "Test": "--cov-fail-under=95",
+    "Check that the tag matches the version and the changelog": 'grep -q "^## $PKG_VERSION "',
+    "Build the wheel and the source package": "uv build --out-dir dist/packages",
+    "Install the wheel and run ahd": '"$RUNNER_TEMP/try/bin/ahd" --help',
+    "Write SHA256SUMS": "sha256sum",
+}
+
+
+def test_the_upload_needs_every_gate_and_runs_only_when_they_pass():
+    """The signed tag publishes with no approval, so the workflow itself holds every gate."""
+    jobs = _jobs(RELEASE.read_text(encoding="utf-8"))
+    assert list(jobs) == ["build", "publish", "github-release", "verify"]
+    build = _steps(jobs["build"])
+    for name, command in GATES.items():
+        assert command in build[name], name
+    # A gate that only warns, or that is skipped for a tag, would not stop the upload.
+    assert "continue-on-error" not in RELEASE.read_text(encoding="utf-8")
+    for name in GATES:
+        step_if = re.findall(r"^        if: (.+)$", build[name], re.MULTILINE)
+        assert step_if in ([], ["github.event_name == 'push'"]), name
+    assert "fetch-depth: 0" in jobs["build"]
+    publish = jobs["publish"]
+    assert re.search(r"^    needs: build$", publish, re.MULTILINE)
+    assert re.search(r"^    if: github.event_name == 'push'$", publish, re.MULTILINE)
+    assert re.search(r"^    environment: pypi$", publish, re.MULTILINE)
+    # The upload checks that it has the files that build checked.
+    assert list(_steps(publish)) == [
+        "Fetch the checked files",
+        "Check the SHA-256 sums",
+        "Upload to PyPI",
+    ]
+    # No condition such as always() lets a job run after a failed or skipped gate.
+    for job in jobs.values():
+        assert "always()" not in job and "failure()" not in job and "cancelled()" not in job
+
+
+def test_the_installed_wheel_must_have_the_version_of_the_package():
+    install = _steps(_jobs(RELEASE.read_text(encoding="utf-8"))["build"])[
+        "Install the wheel and run ahd"
+    ]
+    assert 'if [ "$GOT" != "$WANT" ]; then' in install and "exit 1" in install
+
+
+def test_the_github_release_and_the_checks_after_the_upload_follow_the_upload():
+    jobs = _jobs(RELEASE.read_text(encoding="utf-8"))
+    assert re.search(r"^    needs: publish$", jobs["github-release"], re.MULTILINE)
+    verify = jobs["verify"]
+    assert re.search(r"^    needs: \[publish, github-release\]$", verify, re.MULTILINE)
+    assert re.search(r"^    permissions:\n      contents: read$", verify, re.MULTILINE)
+    steps = _steps(verify)
+    assert (
+        "cmp release/SHA256SUMS dist/SHA256SUMS"
+        in steps["Check that the GitHub release holds the same files"]
+    )
+    pypi = steps["Check the digests and the attestations on PyPI"]
+    assert "if files == built:" in pypi and "(filename, digest) not in subjects" in pypi
+
+
+def test_no_release_step_waits_for_a_person():
+    """The docs say that the tag push publishes, and tell no one to approve anything."""
+    text = (ROOT / "docs" / "development.md").read_text(encoding="utf-8")
+    release = text.split("## Release a new version", 1)[1].split("\n## ", 1)[0]
+    assert 'git tag -s v0.2.0 -m "Release v0.2.0"' in release
+    assert "publishes to PyPI with no further approval" in release
+    for word in ("approve", "reviewer"):
+        assert word not in release.lower(), word
