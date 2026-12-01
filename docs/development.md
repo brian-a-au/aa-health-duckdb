@@ -110,12 +110,12 @@ To release:
 2. If the release changes how the tool reads Adobe, e.g., a changed expansion, run the [live check](#check-a-change-against-adobe) on the branch before you merge. Use one suite that the change touches, and send no other request to that suite before the check. Write the result in the pull request as counts, without the suite ID or component names, because the repository is public. Do not release while the script reports a NULL that the change should fill.
 3. Merge the pull request with `gh pr merge --merge`, and wait for the checks on `main` to pass.
 4. Optionally, open the release workflow on GitHub and choose "Run workflow". It runs the build job only, as a dry run, and uploads nothing. Nothing waits for an approval after the tag, so this is the last check before the upload.
-5. Get the maintainer's go for the merge commit, by its hash. The tag push publishes to PyPI with no further approval.
-6. Make a signed, annotated tag on the merge commit on `main`, and push only that tag:
+5. Get the maintainer's go for the merge commit, by its hash. The tag push publishes to PyPI with no further approval. An AI coding agent may carry out these steps, the tag push included, only when the maintainer asks for that version in the same session. A run that nobody watches, e.g., a scheduled job, never pushes a release tag.
+6. Make a signed, annotated tag on the merge commit, check its signature with `git tag -v`, and push only that tag. Put the full hash of the merge commit in place of `<merge commit>`:
 
    ```
-   git switch main && git pull
-   git tag -s v0.2.0 -m "Release v0.2.0"
+   git fetch origin
+   git tag -s v0.2.0 <merge commit> -m "Release v0.2.0"
    git tag -v v0.2.0
    git push origin v0.2.0
    ```
@@ -123,7 +123,12 @@ To release:
 7. Watch the run in the Actions tab. The upload starts as soon as the build job passes, and the verify job checks the result.
 8. Check the page on PyPI and the GitHub release. Try the release from a clean shell: `uvx --from aa-health-duckdb ahd --help`.
 
-Release tags cannot be deleted or moved. PyPI never accepts the same version twice, so a mistake needs a new version.
+Two rulesets on GitHub guard the release tags:
+
+- "Protect release tags" forbids deleting, force pushing and updating a `v*` tag. It allows no bypass, so nobody can delete or move a release tag.
+- "Restrict release tag creation to owner" lets only the maintainer's account create a `v*` tag.
+
+PyPI never accepts the same version twice, so a mistake needs a new version.
 
 ### When a job fails after the upload
 

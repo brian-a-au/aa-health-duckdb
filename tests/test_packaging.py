@@ -310,7 +310,7 @@ def test_no_release_step_waits_for_a_person():
     """The docs say that the tag push publishes, and tell no one to approve anything."""
     text = (ROOT / "docs" / "development.md").read_text(encoding="utf-8")
     release = text.split("## Release a new version", 1)[1].split("\n## ", 1)[0]
-    assert 'git tag -s v0.2.0 -m "Release v0.2.0"' in release
+    assert 'git tag -s v0.2.0 <merge commit> -m "Release v0.2.0"' in release
     assert "publishes to PyPI with no further approval" in release
     for word in ("approve", "reviewer"):
         assert word not in release.lower(), word
