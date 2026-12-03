@@ -33,7 +33,7 @@ The tests must pass on Python 3.12, 3.13 and 3.14 on Linux, and on Python 3.14 o
 | Path | What it does |
 |---|---|
 | `src/ahd/cli.py` | The `ahd` command: `check`, `config`, `suites`, `segments`, `run`, `individual`, `render`, `alerts`, `runs`, `prune`, `export`, `import` |
-| `src/ahd/config.py` | Reads credentials from a profile, the `AHD_*` variables, a config file, the plain variables or a `.env` file. `find()` also gives the sources, the notices for 0.2.0 and the warning for a file that others can read. `mask_client_id()` is the only way to show a client ID |
+| `src/ahd/config.py` | Reads credentials from a profile, the `AHD_*` variables, a config file, the plain variables or a `.env` file. `find()` also gives the sources, the notices for 0.2.0 and the warning for a file that others can read. `mask_client_id()` is the only way to show a client ID. `error_line()` gives the line `Error [code]: message` for an error that stops the lookup, and `tests/test_error_line.py` checks it |
 | `src/ahd/api/auth.py` | OAuth Server-to-Server sign-in, with a plain message for each way it can fail |
 | `src/ahd/api/client.py` | The only HTTP client for Adobe: retries, backoff, and one sign-in renewal across threads |
 | `src/ahd/api/reports.py` | Builds report request bodies and parses responses |

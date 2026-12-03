@@ -87,6 +87,21 @@ A notice never changes the result or the exit code of a command. A command that 
 
 On macOS and Linux, the tool also prints one line that starts with "Warning (file_readable_by_others)" when other users of the computer can read a profile, a config file or a `.env` file that it read. Make the file private, e.g., with `chmod 600 config.json`. When the file is a link, the tool checks the file that the link points to. The tool does not check this on Windows.
 
+### Errors that stop the lookup
+
+When the tool cannot find a credential, it stops with one line on stderr in the form `Error [code]: message`, e.g., `Error [no_credential]: No credential was found. ...`. The form comes from the Adobe credentials standard. A program that runs `ahd` and hides its stderr can find the line by its start and show it. The line never holds any part of the secret, and the tool prints it once per run. `ahd config` reports the same problem on stdout and also prints the line on stderr. The exit code stays the same. Each error has a code:
+
+| Code | What it means |
+|---|---|
+| `no_credential` | No source gave a credential. It is also the code when `--config` is given and all four `AHD_` variables are set. |
+| `partial_source` | A profile, a config file or the `AHD_` variables lack one of the four keys. |
+| `profile_not_found` | The profile folder or its `config.json` file does not exist. |
+| `file_unreadable` | A profile or a config file does not exist, cannot be read, is not valid JSON or does not hold one JSON object. |
+| `invalid_profile_name` | The profile name is not valid. A name holds only letters, digits, dots, dashes and underscores, starts with a letter or a digit, and has 64 characters or fewer. |
+| `profile_and_config_both_given` | A profile and `--config` were both given. With both options on the command line, the usage of the command follows the line. |
+
+Other errors, e.g., a sign-in that Adobe refuses, still start with `Error:`. [Troubleshooting](troubleshooting.md#profiles-and-config-files) explains each message.
+
 ### Profiles
 
 A profile is the same file that [aa_auto_sdr](https://github.com/brian-a-au/aa_auto_sdr) uses, so a profile you made with `aa_auto_sdr --profile-add` works in both tools, and one `AA_PROFILE` setting picks the organization for both. The tool only reads profiles. Use aa_auto_sdr to create, test or change them, e.g., `aa_auto_sdr --profile-test prod`.

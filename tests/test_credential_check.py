@@ -441,7 +441,7 @@ def test_config_lists_the_sources_that_were_not_used_and_the_notices(monkeypatch
 def test_config_reports_no_credential_as_a_problem(capsys):
     code = main(["config"])
     out, err = capsys.readouterr()
-    assert code == 1 and err == ""
+    assert code == 1 and err == f"Error [no_credential]: {NO_CREDENTIAL}\n"
     assert out.splitlines() == [
         "Credential: not found",
         "Organization ID: not set",
@@ -489,7 +489,7 @@ def test_config_reports_a_file_that_cannot_be_used_as_file_unreadable(
     out = capsys.readouterr().out
     assert code == 1 and "Problem (file_unreadable): " in out
     assert main(["suites", *options[where]], client_factory=lambda creds: _suites("one")) == 1
-    assert capsys.readouterr().err.startswith("Error: ")
+    assert capsys.readouterr().err.startswith("Error [file_unreadable]: ")
 
 
 def test_config_shows_what_a_partial_file_holds(capsys):
@@ -927,7 +927,7 @@ def test_check_as_json_tells_a_network_error_of_the_second_step(monkeypatch, cap
 def test_check_as_json_stops_without_json_when_there_is_no_credential(capsys):
     code = main(["check", "--format", "json"])
     out, err = capsys.readouterr()
-    assert code == 1 and out == "" and err == f"Error: {NO_CREDENTIAL}\n"
+    assert code == 1 and out == "" and err == f"Error [no_credential]: {NO_CREDENTIAL}\n"
 
 
 @not_windows

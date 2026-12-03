@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ahd.text import inert
+
 log = logging.getLogger(__name__)
 
 _KEYS = ("org_id", "client_id", "secret", "scopes")
@@ -58,14 +60,29 @@ CONFIG_AND_VARIABLES = (
 PROFILE_AND_CONFIG = "Use a profile or --config, not both. The profile {name!r} comes from {where}."
 
 
+# The error codes of the Adobe credentials standard, version 1, in codes-v1.json.
+ERRORS = (
+    "no_credential",
+    "partial_source",
+    "profile_not_found",
+    "file_unreadable",
+    "invalid_profile_name",
+    "profile_and_config_both_given",
+    "variable_forms_differ",
+)
+
+
 class ConfigError(Exception):
     """Raised when configuration is missing or unreadable.
 
     code is the name of the problem in the Adobe credentials standard, e.g., no_credential.
-    missing holds the credential keys that a source lacks.
+    Only an error that stops the credential lookup has one. missing holds the credential keys
+    that a source lacks.
     """
 
-    def __init__(self, message: str, code: str = "no_credential", missing: tuple[str, ...] = ()):
+    def __init__(
+        self, message: str, code: str | None = None, missing: tuple[str, ...] = ()
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.missing = missing
@@ -78,6 +95,17 @@ class OptionNameError(ConfigError):
 
     def __init__(self, message: str):
         super().__init__(message, "usage_error")
+
+
+def error_line(error: Exception) -> str | None:
+    """The line "Error [code]: message" for an error that stops the credential lookup, as the
+    section "Lines on stderr" of the Adobe credentials standard gives it, else None. A tool
+    that runs ahd and hides its stderr can find the line by its start. The message holds no
+    value, and inert() keeps it on one line."""
+    code = getattr(error, "code", None)
+    if not isinstance(error, ConfigError) or code not in ERRORS:
+        return None
+    return f"Error [{code}]: {inert(error)}"
 
 
 def mask_client_id(client_id: str) -> str:
@@ -454,7 +482,7 @@ class _Finder:
         """All four AHD_* variables are set."""
         if path is not None and from_option:
             self._add(self._ahd_source() + self._plain_source())
-            raise ConfigError(CONFIG_AND_VARIABLES)
+            raise ConfigError(CONFIG_AND_VARIABLES, "no_credential")
         self._add(self._ahd_source(used=True) + self._plain_source())
         self.look.credentials = _build(self.ahd, "environment variables", kind="environment")
         self._forms_differ()
@@ -487,7 +515,7 @@ class _Finder:
             )
             if any(found.values())
         ]
-        raise ConfigError(" ".join([NO_CREDENTIAL, *(f"{p}." for p in partial)]))
+        raise ConfigError(" ".join([NO_CREDENTIAL, *(f"{p}." for p in partial)]), "no_credential")
 
     def file(self, path: Path, from_option: bool) -> None:
         """A config file, with any AHD_* variable in place of the same key."""

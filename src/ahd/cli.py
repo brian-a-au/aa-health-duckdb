@@ -52,6 +52,7 @@ from ahd.config import (
     OptionNameError,
     check_report,
     chosen_profile,
+    error_line,
     find,
     profile_dir,
 )
@@ -546,7 +547,9 @@ def _db_path(args: argparse.Namespace) -> Path:
     folder = profile_dir(name)
     if not folder.is_dir():
         # Never create a folder that aa_auto_sdr would then list as a profile.
-        raise ConfigError(f"Profile {name!r} was not found. Expected the folder {folder}.")
+        raise ConfigError(
+            f"Profile {name!r} was not found. Expected the folder {folder}.", "profile_not_found"
+        )
     return folder / PROFILE_DB
 
 
@@ -558,11 +561,18 @@ def _check_options(args: argparse.Namespace) -> None:
     if getattr(args, "config", None) is not None and profile and args.command != "config":
         # A profile always wins, so --config would be ignored without a word. ahd config
         # reports the two options as a problem instead, as it does for every other problem.
-        args.usage_error(PROFILE_AND_CONFIG.format(name=profile, where="--profile"))
+        message = PROFILE_AND_CONFIG.format(name=profile, where="--profile")
+        _print_error_line(ConfigError(message, "profile_and_config_both_given"))
+        args.usage_error(message)
     if args.command == "alerts" and args.run is not None and args.segment is not None:
         args.usage_error(SEGMENT_WITH_RUN)
     if args.command == "prune" and not args.run and args.before is None:
         args.usage_error(NO_SELECTION)
+
+
+def _print_error_line(error: ConfigError) -> None:
+    """Print "Error [code]: message" on stderr for an error that stops the credential lookup."""
+    print(error_line(error), file=sys.stderr)
 
 
 def _find(args: argparse.Namespace) -> Lookup:
@@ -622,6 +632,10 @@ def _config(args: argparse.Namespace) -> int:
     """Print how the tool finds the credential. It makes no call to Adobe."""
     look = _find(args)
     report = check_report(look, DIST_NAME, tool_version())
+    if look.error is not None:
+        # The output reports the problem too. The line on stderr is for a program that runs ahd
+        # and reads only its stderr.
+        _print_error_line(look.error)
     if args.format == "json":
         print(json.dumps(report, indent=2))
         return 0 if report["ok"] else 1
@@ -1566,7 +1580,8 @@ def _main(argv: list[str] | None, client_factory: Callable[..., Any]) -> int:
     try:
         return _command(args, client_factory)
     except (ConfigError, ApiError, SignInError, SchemaVersionError, StoreError) as e:
-        print(f"Error: {e}", file=sys.stderr)
+        # An error that stops the credential lookup has a code of the Adobe credentials standard.
+        print(error_line(e) or f"Error: {e}", file=sys.stderr)
     except (requests.RequestException, duckdb.Error) as e:
         print(f"Error: {_error_text(e)}", file=sys.stderr)
     except _OutputClosed:

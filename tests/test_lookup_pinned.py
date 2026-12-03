@@ -133,7 +133,7 @@ def test_a_profile_without_a_key_stops_the_command(folder, monkeypatch, capsys):
     _variables(monkeypatch, B)
     code, found, err = _run(capsys, "--profile", "prod")
     assert (code, found) == (1, None)
-    assert err == "Error: Missing credential keys in profile prod: scopes\n"
+    assert err == "Error [partial_source]: Missing credential keys in profile prod: scopes\n"
 
 
 def test_a_profile_option_and_a_config_option_stop_the_command(folder, capsys):
@@ -196,7 +196,7 @@ def test_a_file_without_a_key_stops_the_command(folder, capsys):
     _file(folder / "config.json", {k: v for k, v in A.items() if k != "secret"})
     code, found, err = _run(capsys)
     assert (code, found) == (1, None)
-    assert err == "Error: Missing credential keys in config.json: secret\n"
+    assert err == "Error [partial_source]: Missing credential keys in config.json: secret\n"
 
 
 def test_a_file_that_is_not_json_stops_the_command(folder, capsys):
@@ -210,7 +210,8 @@ def test_some_variables_without_a_file_stop_the_command(folder, monkeypatch, cap
     code, found, err = _run(capsys)
     assert (code, found) == (1, None)
     assert err == (
-        "Error: Missing credential keys in environment variables: AHD_SECRET, AHD_SCOPES\n"
+        "Error [partial_source]: Missing credential keys in environment variables: AHD_SECRET, "
+        "AHD_SCOPES\n"
     )
 
 
@@ -219,4 +220,6 @@ def test_no_source_at_all_stops_the_command(tmp_path, monkeypatch, capsys):
     for name in ("ORG_ID", "CLIENT_ID", "SECRET", "SCOPES"):
         monkeypatch.delenv(name, raising=False)
     code, found, err = _run(capsys)
-    assert (code, found) == (1, None) and err.startswith("Error: No credential was found.")
+    assert (code, found) == (1, None) and err.startswith(
+        "Error [no_credential]: No credential was found."
+    )

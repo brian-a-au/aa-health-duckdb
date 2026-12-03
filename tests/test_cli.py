@@ -881,8 +881,8 @@ def test_a_profile_variable_and_config_together_is_an_error(tmp_path, cfg, capsy
     code = main(argv, client_factory=lambda c, company_id=None: pytest.fail("signed in"))
     assert code == 1
     assert capsys.readouterr().err == (
-        "Error: Use a profile or --config, not both. The profile 'prod' comes from the "
-        "AA_PROFILE variable.\n"
+        "Error [profile_and_config_both_given]: Use a profile or --config, not both. The "
+        "profile 'prod' comes from the AA_PROFILE variable.\n"
     )
 
 
@@ -1291,7 +1291,8 @@ def test_anomaly_sensitivity_normal_works_with_adobe(tmp_path, capsys, command):
     argv = [command[0], *rest, *command[1:]]
     assert main(argv, client_factory=lambda *a, **k: None) == 1
     err = capsys.readouterr().err
-    assert "--anomaly-sensitivity" not in err and err.startswith("Error: ")
+    # The run stops at the lookup of the credential, or later where there is no stored run.
+    assert "--anomaly-sensitivity" not in err and err.startswith(("Error: ", "Error ["))
 
 
 @pytest.mark.parametrize("command", SENSITIVITY_COMMANDS, ids=lambda c: c[0])
@@ -2287,8 +2288,9 @@ def test_config_option_and_every_credential_variable_is_an_error(
         assert code == 1
         err = capsys.readouterr().err
         assert err == (
-            "Error: Use --config or the four variables AHD_ORG_ID, AHD_CLIENT_ID, AHD_SECRET and "
-            "AHD_SCOPES, not both. To use the file, unset the variables.\n"
+            "Error [no_credential]: Use --config or the four variables AHD_ORG_ID, "
+            "AHD_CLIENT_ID, AHD_SECRET and AHD_SCOPES, not both. To use the file, unset the "
+            "variables.\n"
         )
         assert "sec-67890" not in err
     assert not db.parent.exists()
