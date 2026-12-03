@@ -2,6 +2,13 @@
 
 This file lists the changes in each release. The version numbers follow [Semantic Versioning](https://semver.org/). Until 1.0.0, a minor release, e.g., 0.2.0, may change the database layout or the command options. A patch release holds fixes and additions that break nothing. The tool then asks you to start a new database file, and this file says so.
 
+## Unreleased
+
+**Changes**
+
+- When the credential lookup stops with an error, the line on stderr now has the form `Error [code]: message`, e.g., `Error [no_credential]: No credential was found. ...`. It started with `Error:` before. The code is an error code of the Adobe credentials standard: `no_credential`, `partial_source`, `profile_not_found`, `file_unreadable`, `invalid_profile_name` or `profile_and_config_both_given`. The form is the advice of the section "Lines on stderr" of the standard. With it, a program that runs `ahd` and hides its stderr can find the line and show it. The line is printed once per run and never holds any part of the secret. A terminal control character in it, e.g., from a file name, is shown as `?`. [Configuration](docs/configuration.md#errors-that-stop-the-lookup) lists the codes.
+- `ahd config` reports such a problem on stdout as before, and now also prints the same line on stderr. `--profile` with `--config` on the command line prints the line before the usage of the command. Other errors still start with `Error:`. No lookup result, no exit code and nothing on stdout changes.
+
 ## 0.1.25 (2026-12-01)
 
 This release adds the option `ahd --version`. It also adds a check of the version files to the release and lint workflows. No lookup result and no exit code of an existing command changes, so the tool finds the same credential as 0.1.24 in every setup. The database layout stays at version 7, and the views stay at version 9, so every file keeps working as it is.

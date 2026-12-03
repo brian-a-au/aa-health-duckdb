@@ -103,6 +103,8 @@ When Adobe asks for a longer wait with a Retry-After header, the tool waits that
 
 ## Profiles and config files
 
+An error in this list that stops the command starts with `Error [code]:`, e.g., `Error [profile_not_found]: Profile 'x' was not found. ...`. [Errors that stop the lookup](configuration.md#errors-that-stop-the-lookup) lists the codes.
+
 - **"Profile 'x' was not found"**: the folder `~/.aa/orgs/x` or the file `~/.aa/orgs/x/config.json` in it does not exist. The message names the one that is missing. A command that only reads the database, e.g., `ahd runs --profile x`, needs only the folder. A command that signs in to Adobe needs the file too. Check the name, or create the profile with `aa_auto_sdr --profile-add`.
 - **"Profile name 'x' is not valid"**: a profile name holds only letters, digits, dots, dashes and underscores, starts with a letter or a digit, and has 64 characters or fewer.
 - **"is not valid UTF-8 JSON"**: the file has a syntax error, e.g., a missing comma or quote.
