@@ -73,7 +73,7 @@ Version 0.2.0 will look for the credential in another order, the one that the co
 
 From 0.2.0, the tool also takes all four values from one source. A source that holds only some of them stops the command.
 
-Until then, the tool keeps its order. When the new order would give another result, a command that signs in prints one line on stderr that starts with "Notice", and then goes on as before. `ahd config` lists the same notices. Each notice has a code:
+Until then, the tool keeps its order. When the new order would give another result, a command that signs in prints one line on stderr in the form `Notice [code]: message`, e.g., `Notice [plain_variables_not_used]: The variables ORG_ID, CLIENT_ID, SECRET and SCOPES are set. ...`, and then goes on as before. The form comes from the Adobe credentials standard. A program that runs `ahd` and hides its stderr can find the line by its start and show it. The tool prints each notice once per run. The line never holds any part of the secret, and a terminal control character in it, e.g., from a file name, is shown as `?`. `ahd config` lists the same notices on stdout, in the form `Notice (code): message`. Each notice has a code:
 
 | Code | What it means | What you can do |
 |---|---|---|

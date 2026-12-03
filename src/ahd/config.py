@@ -108,6 +108,13 @@ def error_line(error: Exception) -> str | None:
     return f"Error [{code}]: {inert(error)}"
 
 
+def notice_line(notice: Message) -> str:
+    """The line "Notice [code]: message" for a notice of the credential lookup, as the section
+    "Lines on stderr" of the Adobe credentials standard gives it. The message holds no value,
+    and inert() keeps it on one line, e.g., when it names a path."""
+    return f"Notice [{notice.code}]: {inert(notice.text)}"
+
+
 def mask_client_id(client_id: str) -> str:
     """The client ID as the tool shows it: its first 4 and last 4 characters around four
     stars, e.g., 1a2b****9y0z. A client ID of 8 characters or fewer shows as four stars only.

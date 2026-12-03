@@ -54,6 +54,7 @@ from ahd.config import (
     chosen_profile,
     error_line,
     find,
+    notice_line,
     profile_dir,
 )
 from ahd.dates import RunWindow, today_in_zone
@@ -588,9 +589,12 @@ def _credentials(args: argparse.Namespace) -> Credentials:
         # _check_options already stopped --profile with --config, so a profile here that came
         # with --config is from AA_PROFILE.
         raise look.error
-    for label, messages in (("Warning", look.warnings), ("Notice", look.notices)):
-        for message in messages:
-            print(f"{label} ({message.code}): {message.text}", file=sys.stderr)
+    # The standard gives the form "Notice [code]: message" and none for a warning, so a
+    # warning keeps its form.
+    for warning in look.warnings:
+        print(f"Warning ({warning.code}): {warning.text}", file=sys.stderr)
+    for notice in look.notices:
+        print(notice_line(notice), file=sys.stderr)
     assert look.credentials is not None
     return look.credentials
 
