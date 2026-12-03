@@ -194,7 +194,7 @@ def test_the_error_line_has_no_control_character_from_a_path(capsys):
 
 
 def test_the_error_line_holds_no_part_of_the_secret(capsys):
-    _file(Path("config.json"), {"secret": A["secret"], "client_id": A["client_id"]})
+    _file(Path("config.json"), {k: v for k, v in A.items() if k in ("secret", "client_id")})
     assert main(["suites"], client_factory=_no_client) == 1
     err = capsys.readouterr().err
     _one_line(err, "partial_source")
