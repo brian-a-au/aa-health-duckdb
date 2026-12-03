@@ -557,7 +557,7 @@ def test_a_command_prints_the_warning_and_the_notices_once_on_stderr(monkeypatch
     assert "Warning" not in out and "Notice" not in out
     warning, notice = err.splitlines()
     assert warning.startswith("Warning (file_readable_by_others): Other users of this computer")
-    assert notice.startswith("Notice (plain_variables_not_used): The variables ORG_ID")
+    assert notice.startswith("Notice [plain_variables_not_used]: The variables ORG_ID")
     assert A["secret"] not in err and B["secret"] not in err
 
 
@@ -938,7 +938,7 @@ def test_check_as_json_keeps_the_notices_out_of_the_json(monkeypatch, capsys):
     assert code == 0 and report["ok"] is True
     assert [line.split(":")[0] for line in err.splitlines()] == [
         "Warning (file_readable_by_others)",
-        "Notice (plain_variables_not_used)",
+        "Notice [plain_variables_not_used]",
     ]
 
 
