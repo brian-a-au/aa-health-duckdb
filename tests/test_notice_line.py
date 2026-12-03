@@ -8,6 +8,7 @@ gives none for them. Every credential here is made up.
 """
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -34,6 +35,9 @@ B = {
 LINE = re.compile(r"Notice \[([a-z_]+)\]: (\S.*)")
 # A control character or a mark that changes the direction of text.
 UNSAFE = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+# Windows has no file modes, so no warning for a file that others can read, and it refuses a
+# file name with a control character.
+not_windows = pytest.mark.skipif(os.name == "nt", reason="Not on Windows")
 PLAIN = (
     "The variables ORG_ID, CLIENT_ID, SECRET and SCOPES are set. This release does not read "
     "them and uses config.json."
@@ -97,6 +101,7 @@ def test_the_notice_line_does_not_wrap_in_a_narrow_terminal(monkeypatch, capsys)
     assert err.count("\n") == 1
 
 
+@not_windows
 def test_the_notice_line_has_no_control_character_from_a_path(monkeypatch, capsys):
     name = "bad\x1b[31mname\u202e.json"
     _file(Path(name), A)
@@ -106,6 +111,7 @@ def test_the_notice_line_has_no_control_character_from_a_path(monkeypatch, capsy
     assert "bad?[31mname?.json" in message
 
 
+@not_windows
 def test_each_notice_has_its_own_line_and_warnings_keep_their_form(monkeypatch, capsys):
     """The standard gives no form for a warning, so a warning keeps "Warning (code): message"."""
     _file(Path("config.json"), A).chmod(0o644)
