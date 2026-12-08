@@ -259,11 +259,27 @@ def read_dotenv(path: Path) -> dict[str, str | None]:
     without quotes and with or without "export" in front. Nothing goes into the environment,
     so the file cannot set any other variable, e.g., AA_PROFILE.
     """
+    try:
+        return _read_dotenv(path)
+    except ConfigError:
+        return dict.fromkeys(_KEYS)
+
+
+def _read_dotenv(path: Path) -> dict[str, str | None]:
+    """read_dotenv, but a file that cannot be read raises a ConfigError with the code
+    file_unreadable."""
     values: dict[str, str | None] = dict.fromkeys(_KEYS)
     try:
         text = Path(path).read_text(encoding="utf-8-sig")
-    except (OSError, ValueError):
-        return values
+    except OSError as e:
+        raise ConfigError(
+            f"The {DOTENV} file: could not read {path} ({e.strerror or type(e).__name__}).",
+            FILE_UNREADABLE,
+        ) from None
+    except ValueError:
+        raise ConfigError(
+            f"The {DOTENV} file: {path} is not valid UTF-8.", FILE_UNREADABLE
+        ) from None
     names = {k.upper(): k for k in _KEYS}
     for line in text.splitlines():
         match = _DOTENV_LINE.fullmatch(line.strip())
@@ -319,9 +335,15 @@ class _Finder:
         # here, and environment() stops on it.
         self.env = {k: self.ahd[k] or self.plain[k] for k in _KEYS}
         self.dotenv_path = Path(DOTENV)
-        self.dotenv = (
-            read_dotenv(self.dotenv_path) if self.dotenv_path.is_file() else dict.fromkeys(_KEYS)
-        )
+        self.dotenv: dict[str, str | None] = dict.fromkeys(_KEYS)
+        # A .env file that exists and cannot be read stops the lookup when the lookup gets to
+        # it, as a config file does. It does not hand the lookup to ./config.json.
+        self.dotenv_error: ConfigError | None = None
+        if self.dotenv_path.is_file():
+            try:
+                self.dotenv = _read_dotenv(self.dotenv_path)
+            except ConfigError as e:
+                self.dotenv_error = e
         self.default_config = default_config
         # The files that were read and hold a credential value.
         self.files: list[Path] = []
@@ -456,6 +478,8 @@ class _Finder:
         self.files.append(self.dotenv_path)
         fields = tuple(k for k in _KEYS if self.dotenv[k])
         try:
+            if self.dotenv_error is not None:
+                raise self.dotenv_error
             self._use(
                 self.dotenv,
                 Source("dotenv", DOTENV, fields, self.dotenv_path.absolute()),
@@ -488,7 +512,7 @@ def _look_up(
             finder.profile(profile, profile_kind)
         elif finder.holds("environment"):
             finder.environment()
-        elif finder.holds("dotenv"):
+        elif finder.dotenv_error is not None or finder.holds("dotenv"):
             finder.use_dotenv()
         elif path is not None:
             finder.config(Path(path), "default_config")

@@ -18,6 +18,7 @@ DuckDB is a database that runs inside the `ahd` program itself. There is no data
 |---|---|
 | no profile | `./data/ahd.duckdb` |
 | `--profile prod` or `AA_PROFILE=prod` | `~/.aa/orgs/prod/ahd.duckdb` |
+| `--config` with `AA_PROFILE=prod` | `./data/ahd.duckdb`, because `--config` wins over `AA_PROFILE`. The commands that only read the database have no `--config`, so give them `--db data/ahd.duckdb`. |
 | `--db some/file.duckdb` | that file |
 
 With profiles, data from different organizations never shares a file. Runs for different report suites of one organization go into the same file. To keep them apart, give each suite its own file with `--db`.

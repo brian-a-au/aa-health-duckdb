@@ -986,6 +986,10 @@ def _render_command(args: argparse.Namespace, run_id: int) -> str:
         words += ["--db", _shell_word(str(args.db))]
     elif profile := _profile(args):
         words += ["--profile", _shell_word(profile)]
+    elif chosen_profile(None):
+        # --config won over AA_PROFILE, so the run is in the default file. ahd render has no
+        # --config and would follow AA_PROFILE, so the command names the file.
+        words += ["--db", _shell_word(DEFAULT_DB)]
     return " ".join(words)
 
 

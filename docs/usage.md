@@ -571,7 +571,7 @@ ahd import backup/2026-11 --db data/other.duckdb
 | Code | Meaning |
 |---|---|
 | 0 | Everything worked. `alerts` printed at least one alert. |
-| 1 | The command failed. The message on stderr says why. `config` exits with 1 when it finds no whole credential, and prints why on stdout. `run` also exits with 1 when the run ends "failed". `prune` also exits with 1 when you answer no, or when a run that `--run` names is not stored. `alerts` also exits with 1 when a suite has no finished run. A variable that does not go with an option also gives 1, e.g., `AA_PROFILE` or all four credential variables with `--config`. |
+| 1 | The command failed. The message on stderr says why. `config` exits with 1 when it finds no whole credential, and prints why on stdout. `run` also exits with 1 when the run ends "failed". `prune` also exits with 1 when you answer no, or when a run that `--run` names is not stored. `alerts` also exits with 1 when a suite has no finished run. |
 | 2 | An option is wrong, e.g., `--change-alert 12`, or two options do not go together, e.g., `--profile` with `--config`. The command prints its usage. `check` also exits with 2 when `--rsid` or `--company` matches nothing that the credential can see, or matches more than one suite or company. |
 | 3 | `run` or `individual` finished, but some columns or requests had problems. The report's status section lists them. After a run of several suites, at least one suite ended "partial" and none failed. |
 | 4 | `alerts` found no alerts in the chosen runs. See [Exit codes of alerts](#exit-codes-of-alerts). |

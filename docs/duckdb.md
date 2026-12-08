@@ -55,6 +55,7 @@ If `duckdb --version` still shows an old version after an update, another copy c
 |---|---|
 | no profile | `./data/ahd.duckdb` |
 | `--profile prod` or `AA_PROFILE=prod` | `~/.aa/orgs/prod/ahd.duckdb` |
+| `--config` with `AA_PROFILE=prod` | `./data/ahd.duckdb`, because `--config` wins over `AA_PROFILE`. The commands that only read the database have no `--config`, so give them `--db data/ahd.duckdb`. |
 | `--db some/file.duckdb` | that file |
 
 ### Open it read-only

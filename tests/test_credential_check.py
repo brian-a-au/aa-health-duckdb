@@ -211,6 +211,38 @@ def test_a_dotenv_file_that_cannot_be_read_gives_nothing(tmp_path):
     assert not any(read_dotenv(tmp_path / "missing").values())
 
 
+def test_a_dotenv_file_that_cannot_be_read_stops_the_lookup(monkeypatch, capsys):
+    """The .env file comes before ./config.json, so a broken one does not hand the lookup to
+    the config file."""
+    _file("config.json", A)
+    Path(".env").write_bytes(b"SECRET=\xff\xfe\n")
+    look = find(None)
+    assert look.credentials is None and look.error.code == "file_unreadable"
+    assert str(look.error) == "The .env file: .env is not valid UTF-8."
+    assert [(s.kind, s.skipped) for s in look.sources] == [("default_config", "lower_priority")]
+    assert main(["suites"], client_factory=lambda creds: pytest.fail("signed in")) == 1
+    assert (
+        capsys.readouterr().err
+        == "Error [file_unreadable]: The .env file: .env is not valid UTF-8.\n"
+    )
+    # A source before the .env file is still used.
+    _set(monkeypatch, B)
+    assert _values(find(None).credentials) == B
+
+
+@not_windows
+def test_a_dotenv_file_without_read_permission_stops_the_lookup():
+    _file("config.json", A)
+    _dotenv(B, 0o000)
+    try:
+        look = find(None)
+    finally:
+        Path(".env").chmod(0o600)
+    if os.geteuid() == 0:
+        pytest.skip("root can read any file")
+    assert look.error.code == "file_unreadable" and "could not read .env" in str(look.error)
+
+
 def test_a_dotenv_file_does_not_reach_the_environment(monkeypatch):
     _dotenv(A)
     Path(".env").write_text(

@@ -2244,7 +2244,7 @@ def test_the_render_hint_names_the_profile_that_chose_the_database(
     assert f"Then run ahd render --run 1{words} to write the report." in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("how", ["db", "flag", "variable", "none"])
+@pytest.mark.parametrize("how", ["db", "flag", "variable", "none", "config and variable"])
 def test_the_page_suggests_a_render_command_for_the_same_database(tmp_path, cfg, monkeypatch, how):
     # A run without Adobe's anomaly detection: the Alerts tab suggests ahd render with a local
     # method, and names the same database as the hint on the terminal.
@@ -2257,10 +2257,12 @@ def test_the_page_suggests_a_render_command_for_the_same_database(tmp_path, cfg,
         "flag": ["--profile", "prod"],
         "variable": [],
         "none": ["--config", str(cfg)],
+        # --config wins over AA_PROFILE, and ahd render has no --config, so it names the file.
+        "config and variable": ["--config", str(cfg)],
     }[how]
-    if how in ("flag", "variable"):
+    if how in ("flag", "variable", "config and variable"):
         _profile()
-    if how == "variable":
+    if how in ("variable", "config and variable"):
         monkeypatch.setenv("AA_PROFILE", "prod")
     fake = fake_for(
         "rs1",
@@ -2276,6 +2278,7 @@ def test_the_page_suggests_a_render_command_for_the_same_database(tmp_path, cfg,
         "flag": " --profile prod",
         "variable": " --profile prod",
         "none": "",
+        "config and variable": " --db ./data/ahd.duckdb",
     }[how]
     command = f"ahd render --run 1{words} --anomaly-method weekday-median"
     [found] = re.findall(r'data-render-command="([^"]*)"', page.read_text(encoding="utf-8"))

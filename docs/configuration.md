@@ -89,7 +89,7 @@ When the tool cannot find a credential, it stops with one line on stderr in the 
 | `partial_source` | The source that the tool uses holds only some of the four values. It can be a profile, a config file, the environment variables or the `.env` file. |
 | `variable_forms_differ` | A name is set with and without `AHD_` in front, e.g., `AHD_SECRET` and `SECRET`, with different values. |
 | `profile_not_found` | The profile folder or its `config.json` file does not exist. |
-| `file_unreadable` | The profile or the config file that the tool uses does not exist, cannot be read, is not valid JSON or does not hold one JSON object. |
+| `file_unreadable` | The profile or the config file that the tool uses does not exist, cannot be read, is not valid JSON or does not hold one JSON object. It is also the code for a `.env` file that the tool cannot read or that is not valid UTF-8, when no source before it holds a value. |
 | `invalid_profile_name` | The profile name is not valid. A name holds only letters, digits, dots, dashes and underscores, starts with a letter or a digit, and has 64 characters or fewer. |
 | `profile_and_config_both_given` | A profile and `--config` were both given. With both options on the command line, the usage of the command follows the line. |
 
