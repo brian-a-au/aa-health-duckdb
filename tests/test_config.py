@@ -31,9 +31,12 @@ def test_loads_file(tmp_path):
     assert (c.org_id, c.client_id, c.secret, c.scopes) == tuple(KEYS.values())
 
 
-def test_env_overrides_file(tmp_path, monkeypatch):
+def test_some_variables_do_not_fill_in_a_file(tmp_path, monkeypatch):
+    """The variables come before the file, and a source with only some keys stops the lookup."""
     monkeypatch.setenv("AHD_SECRET", "from-env")
-    assert load_credentials(_write(tmp_path, KEYS)).secret == "from-env"
+    with pytest.raises(ConfigError) as e:
+        load_credentials(_write(tmp_path, KEYS))
+    assert e.value.code == "partial_source"
 
 
 def test_env_only_without_file(monkeypatch):
@@ -136,8 +139,6 @@ def test_chosen_profile_flag_then_env(monkeypatch):
 def test_sources(tmp_path, monkeypatch):
     path = _write(tmp_path, KEYS)
     assert load_credentials(path).source == "config.json"
-    monkeypatch.setenv("AHD_SECRET", "x")
-    assert load_credentials(path).source == "config.json and environment variables"
     for k, v in KEYS.items():
         monkeypatch.setenv(f"AHD_{k.upper()}", v)
     assert load_credentials(path).source == "environment variables"
@@ -151,7 +152,9 @@ def test_no_file_and_no_env():
 def test_no_file_and_some_env(monkeypatch):
     monkeypatch.setenv("AHD_ORG_ID", "o@AdobeOrg")
     with pytest.raises(
-        ConfigError, match="environment variables: AHD_CLIENT_ID, AHD_SECRET, AHD_SCOPES$"
+        ConfigError,
+        match=r"environment variables: CLIENT_ID \(or AHD_CLIENT_ID\), SECRET \(or AHD_SECRET\), "
+        r"SCOPES \(or AHD_SCOPES\)$",
     ):
         load_credentials(None)
 
@@ -161,8 +164,9 @@ def test_incomplete_variables_are_named_as_variables(monkeypatch):
     monkeypatch.setenv("AHD_CLIENT_ID", "c")
     with pytest.raises(ConfigError) as e:
         load_credentials(None)
-    assert (
-        str(e.value) == "Missing credential keys in environment variables: AHD_SECRET, AHD_SCOPES"
+    assert str(e.value) == (
+        "Missing credential keys in environment variables: SECRET (or AHD_SECRET), SCOPES (or "
+        "AHD_SCOPES)"
     )
 
 
@@ -194,22 +198,17 @@ def test_profiles_folder_without_home(monkeypatch):
     assert profiles_base().is_absolute()
 
 
-def test_config_option_and_every_credential_variable_is_an_error(tmp_path, monkeypatch):
+def test_config_option_wins_over_every_credential_variable(tmp_path, monkeypatch):
     path = _write(tmp_path, KEYS)
-    for k, v in KEYS.items():
-        monkeypatch.setenv(f"AHD_{k.upper()}", v)
-    with pytest.raises(ConfigError) as e:
-        load_credentials(path, from_option=True)
-    assert str(e.value) == (
-        "Use --config or the four variables AHD_ORG_ID, AHD_CLIENT_ID, AHD_SECRET and "
-        "AHD_SCOPES, not both. To use the file, unset the variables."
-    )
-    assert "s3cr3t" not in str(e.value)
-    # The file ./config.json that the tool finds by itself still gives way to the variables.
+    for k in KEYS:
+        monkeypatch.setenv(f"AHD_{k.upper()}", "from-env")
+    c = load_credentials(path, from_option=True)
+    assert c.secret == "s3cr3t" and c.source == "config.json"
+    # The file ./config.json that the tool finds by itself comes after the variables.
     assert load_credentials(path).source == "environment variables"
 
 
-def test_config_option_with_some_credential_variables_still_works(tmp_path, monkeypatch):
+def test_config_option_with_some_credential_variables_uses_the_file_alone(tmp_path, monkeypatch):
     monkeypatch.setenv("AHD_SECRET", "from-env")
     c = load_credentials(_write(tmp_path, KEYS), from_option=True)
-    assert c.secret == "from-env" and c.source == "config.json and environment variables"
+    assert c.secret == "s3cr3t" and c.source == "config.json"

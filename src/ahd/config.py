@@ -1,20 +1,18 @@
 """Credential loading. Values are never logged, shown in errors, or included in repr.
 
-Credentials come from the first of these that is set:
+The credential comes whole from the first of these sources that holds any credential value,
+the order of the Adobe credentials standard, version 1, rule L3.1:
 
-1. a profile (--profile or AA_PROFILE): ~/.aa/orgs/<name>/config.json, the file aa_auto_sdr uses
-2. the AHD_* environment variables, when all four are set
-3. a config file (--config, else ./config.json); an AHD_* variable wins over the same key
-4. the variables ORG_ID, CLIENT_ID, SECRET and SCOPES, when all four are set
-5. a .env file in the working folder that holds those four names
+1. --profile (~/.aa/orgs/<name>/config.json, the file aa_auto_sdr uses) or --config. Both
+   together are an error.
+2. a profile from the AA_PROFILE variable
+3. the environment variables ORG_ID, CLIENT_ID, SECRET and SCOPES, or their AHD_ forms, e.g.,
+   AHD_SECRET. When both forms of a name are set with different values, the lookup stops.
+4. a .env file in the working folder that holds those four names
+5. a config.json file in the working folder
 
---config together with all four AHD_* variables is an error, because one of them would be
-ignored. A ./config.json that the tool finds by itself gives way to the variables.
-
-Sources 4 and 5 are read only when sources 1 to 3 give nothing at all, so that a setup that
-worked before them gets the same credential. The Adobe credentials standard, version 1, has
-another order, which the tool follows from 0.2.0. Until then, find() adds a notice for each
-case where that order would give another result.
+A source that holds only some of the four values stops the lookup, rule L3.2. The tool never
+takes values from two sources.
 """
 
 from __future__ import annotations
@@ -41,20 +39,13 @@ _PROFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 PLAIN_VARIABLES = "ORG_ID, CLIENT_ID, SECRET and SCOPES"
 AHD_VARIABLES = "AHD_ORG_ID, AHD_CLIENT_ID, AHD_SECRET and AHD_SCOPES"
 DOTENV = ".env"
-# The release that follows the lookup order of the standard.
-STRICT_RELEASE = "0.2.0"
 MASK = "****"
 
 
 NO_CREDENTIAL = (
-    "No credential was found. Use --profile NAME, set the AHD_ORG_ID, AHD_CLIENT_ID, AHD_SECRET "
-    "and AHD_SCOPES variables or the ORG_ID, CLIENT_ID, SECRET and SCOPES variables, or put a "
-    "config.json file or a .env file in this folder."
-)
-
-CONFIG_AND_VARIABLES = (
-    "Use --config or the four variables AHD_ORG_ID, AHD_CLIENT_ID, AHD_SECRET and AHD_SCOPES, "
-    "not both. To use the file, unset the variables."
+    "No credential was found. Use --profile NAME or --config PATH, set the AA_PROFILE variable, "
+    "set the variables ORG_ID, CLIENT_ID, SECRET and SCOPES, or put a .env file or a "
+    "config.json file in this folder."
 )
 
 PROFILE_AND_CONFIG = "Use a profile or --config, not both. The profile {name!r} comes from {where}."
@@ -169,16 +160,13 @@ class Lookup:
     error: ConfigError | None = None
     profile: str | None = None
     sources: list[Source] = field(default_factory=list)
-    # A notice says that the tool will act differently from STRICT_RELEASE.
+    # A notice says that a later release will act differently. The lookup gives none now.
     notices: list[Message] = field(default_factory=list)
     warnings: list[Message] = field(default_factory=list)
     # The values that were found when a key is missing, for the config check. Never printed
     # whole: the secret shows as set or not set, and the client ID is masked.
     # They hold the secret, so they stay out of the text of repr().
     found: dict[str, str | None] = field(default_factory=dict, repr=False)
-
-    def notice(self, code: str, text: str) -> None:
-        self.notices.append(Message(code, text))
 
 
 def profiles_base() -> Path:
@@ -248,24 +236,6 @@ def _missing(values: dict[str, str | None]) -> tuple[str, ...]:
     return tuple(k for k in _KEYS if not values.get(k))
 
 
-def _build(
-    values: dict[str, str | None],
-    source: str,
-    *,
-    variables: bool = False,
-    kind: str = "default_config",
-) -> Credentials:
-    """The credential of values. variables is true when they all came from the AHD_* variables.
-    Then the message for a missing value names the variable, e.g., AHD_SECRET."""
-    missing = _missing(values)
-    if missing:
-        names = [_variable(k) if variables else k for k in missing]
-        raise ConfigError(
-            f"Missing credential keys in {source}: " + ", ".join(names), "partial_source", missing
-        )
-    return Credentials(**{k: values[k] or "" for k in _KEYS}, source=source, kind=kind)
-
-
 # A value in quotes, with or without a comment after the closing quote.
 _QUOTED = re.compile(r"""(['"])(.*?)\1\s*(?:#.*)?""")
 # A comment in a value without quotes: a "#" at its start or after a space.
@@ -289,11 +259,27 @@ def read_dotenv(path: Path) -> dict[str, str | None]:
     without quotes and with or without "export" in front. Nothing goes into the environment,
     so the file cannot set any other variable, e.g., AA_PROFILE.
     """
+    try:
+        return _read_dotenv(path)
+    except ConfigError:
+        return dict.fromkeys(_KEYS)
+
+
+def _read_dotenv(path: Path) -> dict[str, str | None]:
+    """read_dotenv, but a file that cannot be read raises a ConfigError with the code
+    file_unreadable."""
     values: dict[str, str | None] = dict.fromkeys(_KEYS)
     try:
         text = Path(path).read_text(encoding="utf-8-sig")
-    except (OSError, ValueError):
-        return values
+    except OSError as e:
+        raise ConfigError(
+            f"The {DOTENV} file: could not read {path} ({e.strerror or type(e).__name__}).",
+            FILE_UNREADABLE,
+        ) from None
+    except ValueError:
+        raise ConfigError(
+            f"The {DOTENV} file: {path} is not valid UTF-8.", FILE_UNREADABLE
+        ) from None
     names = {k.upper(): k for k in _KEYS}
     for line in text.splitlines():
         match = _DOTENV_LINE.fullmatch(line.strip())
@@ -328,122 +314,119 @@ def _note_unknown_keys(data: dict[str, Any], label: str) -> None:
             log.debug("%s: the key %r is not known and was ignored (unknown_key).", label, key)
 
 
-def _variables_source(
-    values: dict[str, str | None], name: str, *, used: bool = False, complete_skip: str | None
-) -> list[Source]:
-    """The source entry of one set of variables, or nothing when none of them is set. A set
-    that is not used and lacks a key is partial. complete_skip says why a full set is not used."""
-    fields = tuple(k for k in _KEYS if values[k])
-    if not fields:
-        return []
-    missing = _missing(values)
-    skipped = None if used else ("partial" if missing else complete_skip)
-    return [
-        Source(
-            "environment",
-            name,
-            fields,
-            used=used,
-            skipped=skipped,
-            missing=missing if skipped == "partial" else (),
-        )
-    ]
-
-
-def _differ(one: dict[str, str | None], other: dict[str, str | None]) -> list[str]:
-    """The keys that both hold with different values."""
-    return [k for k in _KEYS if one[k] and other[k] and one[k] != other[k]]
-
-
 def _names(keys: tuple[str, ...] | list[str], prefix: str = "") -> str:
     """The variables of the keys, e.g., "AHD_SECRET, AHD_SCOPES" with the prefix AHD_."""
     return ", ".join(f"{prefix}{k.upper()}" for k in keys)
 
 
-class _Finder:
-    """One lookup. Each method handles one case and fills self.look."""
+# The kinds of the sources below a profile, in the order of the lookup.
+_LOWER = ("environment", "dotenv", "default_config")
+ENVIRONMENT = "environment variables"
 
-    def __init__(self) -> None:
+
+class _Finder:
+    """One lookup. Each method reads one source and fills self.look."""
+
+    def __init__(self, default_config: Path | None) -> None:
         self.look = Lookup()
         self.ahd = {k: _text(os.environ.get(_variable(k))) for k in _KEYS}
         self.plain = {k: _text(os.environ.get(k.upper())) for k in _KEYS}
+        # Each key from either form of its variable. A key whose two forms differ is left out
+        # here, and environment() stops on it.
+        self.env = {k: self.ahd[k] or self.plain[k] for k in _KEYS}
+        self.dotenv_path = Path(DOTENV)
+        self.dotenv: dict[str, str | None] = dict.fromkeys(_KEYS)
+        # A .env file that exists and cannot be read stops the lookup when the lookup gets to
+        # it, as a config file does. It does not hand the lookup to ./config.json.
+        self.dotenv_error: ConfigError | None = None
+        if self.dotenv_path.is_file():
+            try:
+                self.dotenv = _read_dotenv(self.dotenv_path)
+            except ConfigError as e:
+                self.dotenv_error = e
+        self.default_config = default_config
         # The files that were read and hold a credential value.
         self.files: list[Path] = []
 
-    def _add(self, sources: list[Source]) -> None:
-        self.look.sources.extend(sources)
+    def _add(self, source: Source) -> None:
+        self.look.sources.append(source)
 
-    def _ahd_source(self, *, used: bool = False) -> list[Source]:
-        return _variables_source(
-            self.ahd, "AHD_ environment variables", used=used, complete_skip="lower_priority"
-        )
+    def holds(self, kind: str) -> bool:
+        """True when a source below a profile holds any credential value."""
+        if kind == "environment":
+            return any(self.env.values())
+        if kind == "dotenv":
+            return any(self.dotenv.values())
+        return self.default_config is not None
 
-    def _plain_source(self, *, used: bool = False) -> list[Source]:
-        return _variables_source(
-            self.plain,
-            f"environment variables {PLAIN_VARIABLES}",
-            used=used,
-            complete_skip="lower_priority",
-        )
-
-    def _forms_differ(self) -> bool:
-        """Add the notice for AHD_ and plain variables with different values."""
-        keys = _differ(self.ahd, self.plain)
-        if keys:
-            self.look.notice(
-                "variable_forms_differ",
-                f"{_names(keys, 'AHD_')} and {_names(keys)} are both set, with different "
-                f"values. This release uses the AHD_ names. From {STRICT_RELEASE}, ahd stops "
-                "when the two differ.",
-            )
-        return bool(keys)
-
-    def _plain_not_used(self, used: str) -> None:
-        """Add the notice for plain variables that are set while another source is used."""
-        if not any(self.plain.values()):
-            return
-        missing = _missing(self.plain)
-        if missing:
-            self.look.notice(
-                "partial_source_skipped",
-                f"Some of the variables {PLAIN_VARIABLES} are set, and {_names(missing)} "
-                f"{'is' if len(missing) == 1 else 'are'} not. This release does not read them "
-                f"and uses {used}. From {STRICT_RELEASE}, ahd stops when only some are set.",
-            )
-        else:
-            self.look.notice(
-                "plain_variables_not_used",
-                f"The variables {PLAIN_VARIABLES} are set. This release does not read them "
-                f"and uses {used}. From {STRICT_RELEASE}, ahd uses them before a config.json "
-                "file or a .env file.",
-            )
-
-    def _dotenv(self) -> tuple[dict[str, str | None], Path]:
-        path = Path(DOTENV)
-        values = read_dotenv(path) if path.is_file() else dict.fromkeys(_KEYS)
-        if any(values.values()):
-            self.files.append(path)
-        return values, path
-
-    def _dotenv_source(
-        self, values: dict[str, str | None], path: Path, *, used: bool = False
-    ) -> list[Source]:
-        fields = tuple(k for k in _KEYS if values[k])
-        if not fields:
-            return []
+    def _use(self, values: dict[str, str | None], source: Source, name: str) -> None:
+        """Use the values of a source, or stop when it lacks a key. The source is listed
+        either way, with the keys it lacks when it is partial."""
+        self.look.found = values
         missing = _missing(values)
-        skipped = None if used else ("partial" if missing else "lower_priority")
-        return [
-            Source(
-                "dotenv",
-                DOTENV,
-                fields,
-                path.absolute(),
-                used,
-                skipped,
-                missing if skipped == "partial" else (),
+        if source.fields:
+            # A file that holds no credential key is listed as no source.
+            self._add(
+                Source(
+                    source.kind,
+                    source.name,
+                    source.fields,
+                    source.path,
+                    used=not missing,
+                    skipped="partial" if missing else None,
+                    missing=missing,
+                )
             )
-        ]
+        if missing:
+            raise ConfigError(
+                f"Missing credential keys in {name}: {_names_of(source.kind, missing)}",
+                "partial_source",
+                missing,
+            )
+        self.look.credentials = Credentials(
+            **{k: values[k] or "" for k in _KEYS}, source=name, kind=source.kind
+        )
+
+    def rest(self, after: str | None) -> None:
+        """List the sources below the one used that hold a value, as not used."""
+        kinds = _LOWER if after is None else _LOWER[_LOWER.index(after) + 1 :]
+        for kind in kinds:
+            if not self.holds(kind):
+                continue
+            if kind == "environment":
+                fields = tuple(k for k in _KEYS if self.env[k])
+                self._add(Source(kind, ENVIRONMENT, fields, skipped="lower_priority"))
+            elif kind == "dotenv":
+                self.files.append(self.dotenv_path)
+                fields = tuple(k for k in _KEYS if self.dotenv[k])
+                path = self.dotenv_path.absolute()
+                self._add(Source(kind, DOTENV, fields, path, skipped="lower_priority"))
+            else:
+                assert self.default_config is not None
+                try:
+                    data = read_config_object(self.default_config, "Config file")
+                except ConfigError:
+                    # A file below the source used is not read for the credential.
+                    continue
+                if _fields(data):
+                    self.files.append(self.default_config)
+                    self._add(
+                        Source(
+                            kind,
+                            self.default_config.name,
+                            _fields(data),
+                            self.default_config.absolute(),
+                            skipped="lower_priority",
+                        )
+                    )
+
+    def _file(self, path: Path, kind: str, label: str, name: str) -> None:
+        data = read_config_object(path, label)
+        _note_unknown_keys(data, label)
+        if _fields(data):
+            self.files.append(path)
+        values = {k: _text(data.get(k)) for k in _KEYS}
+        self._use(values, Source(kind, name, _fields(data), path.absolute()), name)
 
     def profile(self, name: str, kind: str) -> None:
         self.look.profile = name
@@ -455,158 +438,90 @@ class _Finder:
         )
         if not path.exists():
             raise missing_profile
-        label = f"Profile {name!r}"
         try:
-            data = read_config_object(path, label)
-        except ConfigError:
-            if not path.exists():
+            self._file(path, kind, f"Profile {name!r}", f"profile {name}")
+        except ConfigError as e:
+            if e.code == FILE_UNREADABLE and not path.exists():
                 # The file went away after the check above.
                 raise missing_profile from None
             raise
-        _note_unknown_keys(data, label)
-        values = {k: _text(data.get(k)) for k in _KEYS}
-        self.look.found = values
-        missing = _missing(values)
-        if _fields(data):
-            self.files.append(path)
-            self._add(
-                [
-                    Source(
-                        kind,
-                        f"profile {name}",
-                        _fields(data),
-                        path,
-                        not missing,
-                        "partial" if missing else None,
-                        missing,
-                    )
-                ]
-            )
-        self._add(self._ahd_source() + self._plain_source())
-        self.look.credentials = _build(values, f"profile {name}", kind=kind)
+        finally:
+            self.rest(None)
 
-    def all_variables(self, path: Path | None, from_option: bool) -> None:
-        """All four AHD_* variables are set."""
-        if path is not None and from_option:
-            self._add(self._ahd_source() + self._plain_source())
-            raise ConfigError(CONFIG_AND_VARIABLES, "no_credential")
-        self._add(self._ahd_source(used=True) + self._plain_source())
-        self.look.credentials = _build(self.ahd, "environment variables", kind="environment")
-        self._forms_differ()
+    def config(self, path: Path, kind: str) -> None:
+        """A config file, from --config or the one in the working folder."""
+        try:
+            self._file(path, kind, "Config file", path.name)
+        finally:
+            if kind == "flag_config":
+                self.rest(None)
 
-    def no_file(self) -> None:
-        """No profile, not all four AHD_* variables, and no config file."""
-        if any(self.ahd.values()):
-            self.look.found = self.ahd
-            self._add(self._ahd_source() + self._plain_source())
-            _build(self.ahd, "environment variables", variables=True)
-        # Before the plain variables and the .env file were read, this case had no credential.
-        if not _missing(self.plain):
-            self._add(self._plain_source(used=True))
-            self.look.credentials = _build(
-                self.plain, f"environment variables {PLAIN_VARIABLES}", kind="environment"
-            )
-            return
-        values, path = self._dotenv()
-        if not _missing(values):
-            self._add(self._plain_source() + self._dotenv_source(values, path, used=True))
-            self.look.credentials = _build(values, DOTENV, kind="dotenv")
-            self._plain_not_used("the .env file")
-            return
-        self._add(self._plain_source() + self._dotenv_source(values, path))
-        partial = [
-            f"{what} {_names(_missing(found))}"
-            for what, found in (
-                (f"Of the variables {PLAIN_VARIABLES}, these are not set:", self.plain),
-                ("The .env file in this folder lacks", values),
-            )
-            if any(found.values())
-        ]
-        raise ConfigError(" ".join([NO_CREDENTIAL, *(f"{p}." for p in partial)]), "no_credential")
-
-    def file(self, path: Path, from_option: bool) -> None:
-        """A config file, with any AHD_* variable in place of the same key."""
-        kind = "flag_config" if from_option else "default_config"
-        data = read_config_object(Path(path), "Config file")
-        _note_unknown_keys(data, "Config file")
-        own = {k: _text(data.get(k)) for k in _KEYS}
-        values = {k: self.ahd[k] or own[k] for k in _KEYS}
-        self.look.found = values
-        name = Path(path).name
-        mixed = any(self.ahd.values())
-        source = f"{name} and environment variables" if mixed else name
-        missing = _missing(values)
-        entries = _variables_source(
-            self.ahd, "AHD_ environment variables", used=not missing, complete_skip=None
-        )
-        if _fields(data):
-            self.files.append(Path(path))
-            entries.append(
-                Source(
-                    kind,
-                    name,
-                    _fields(data),
-                    Path(path).absolute(),
-                    not missing and any(own[k] and not self.ahd[k] for k in _KEYS),
-                    "partial" if missing else None,
-                    # The fields that the file itself lacks, not those of the two together.
-                    _missing(own) if missing else (),
+    def environment(self) -> None:
+        keys = [k for k in _KEYS if self.ahd[k] and self.plain[k] and self.ahd[k] != self.plain[k]]
+        try:
+            if keys:
+                self.look.found = self.env
+                self._add(
+                    Source("environment", ENVIRONMENT, tuple(k for k in _KEYS if self.env[k]))
                 )
+                raise ConfigError(
+                    f"{_names(keys, 'AHD_')} and {_names(keys)} are both set, with different "
+                    "values. Unset one form of each, or give both the same value.",
+                    "variable_forms_differ",
+                )
+            fields = tuple(k for k in _KEYS if self.env[k])
+            self._use(self.env, Source("environment", ENVIRONMENT, fields), ENVIRONMENT)
+        finally:
+            self.rest("environment")
+
+    def use_dotenv(self) -> None:
+        self.files.append(self.dotenv_path)
+        fields = tuple(k for k in _KEYS if self.dotenv[k])
+        try:
+            if self.dotenv_error is not None:
+                raise self.dotenv_error
+            self._use(
+                self.dotenv,
+                Source("dotenv", DOTENV, fields, self.dotenv_path.absolute()),
+                f"the {DOTENV} file",
             )
-        self._add(entries + self._plain_source())
-        self.look.credentials = _build(values, source, kind=kind)
-        if mixed:
-            self.look.notice(
-                "mixed_sources",
-                f"The credential comes from two sources: {_names(_fields(self.ahd), 'AHD_')} "
-                f"from the variables and the other keys from {name}. From {STRICT_RELEASE}, "
-                "ahd takes all four from one source and stops when a source has only some.",
-            )
-        if from_option:
-            # --config stays above the variables and the .env file in the strict order.
-            return
-        if not self._forms_differ():
-            self._plain_not_used(source)
-        dotenv, dotenv_path = self._dotenv()
-        self._add(self._dotenv_source(dotenv, dotenv_path))
-        if not any(dotenv.values()):
-            return
-        lacks = _missing(dotenv)
-        if lacks:
-            self.look.notice(
-                "partial_source_skipped",
-                f"The .env file in this folder holds some of {PLAIN_VARIABLES}, and "
-                f"{_names(lacks)} {'is' if len(lacks) == 1 else 'are'} not in it. This release "
-                f"does not read it and uses {source}. From {STRICT_RELEASE}, ahd stops when "
-                "the file holds only some.",
-            )
-        elif dotenv != own:
-            self.look.notice(
-                "dotenv_and_config_differ",
-                f"The .env file and {name} in this folder hold different credentials. This "
-                f"release uses {source}. From {STRICT_RELEASE}, ahd uses the .env file first.",
-            )
+        finally:
+            self.rest("dotenv")
+
+
+def _names_of(kind: str, keys: tuple[str, ...]) -> str:
+    """The names of missing keys as the source spells them, e.g., SECRET (or AHD_SECRET) for
+    the environment variables and SECRET for a .env file."""
+    if kind == "environment":
+        return ", ".join(f"{k.upper()} (or AHD_{k.upper()})" for k in keys)
+    if kind == "dotenv":
+        return _names(keys)
+    return ", ".join(keys)
 
 
 def _look_up(
     path: Path | None, profile: str | None, from_option: bool, profile_kind: str
 ) -> Lookup:
-    finder = _Finder()
+    finder = _Finder(None if from_option else path)
     look = finder.look
     try:
-        if profile:
+        if from_option:
+            assert path is not None
+            finder.config(Path(path), "flag_config")
+        elif profile:
             finder.profile(profile, profile_kind)
-        elif not _missing(finder.ahd):
-            finder.all_variables(path, from_option)
-        elif path is None:
-            finder.no_file()
+        elif finder.holds("environment"):
+            finder.environment()
+        elif finder.dotenv_error is not None or finder.holds("dotenv"):
+            finder.use_dotenv()
+        elif path is not None:
+            finder.config(Path(path), "default_config")
         else:
-            finder.file(path, from_option)
+            raise ConfigError(NO_CREDENTIAL, "no_credential")
     except ConfigError as e:
         look.error = e
         look.credentials = None
-        look.notices.clear()
-    open_files = [str(p) for p in finder.files if others_can_read(p)]
+    open_files = list(dict.fromkeys(str(p) for p in finder.files if others_can_read(p)))
     if open_files:
         look.warnings.append(
             Message(
@@ -622,35 +537,37 @@ def find(config: Path | None, profile_option: str | None = None) -> Lookup:
     """Look for the credential as a command does. It never raises for a credential problem:
     the result holds the credential or the error.
 
-    config is the path of --config, and profile_option the name of --profile. Without
-    --config, the file ./config.json is used when it exists.
+    config is the path of --config, and profile_option the name of --profile. --config wins
+    over the AA_PROFILE variable. Without --config, the file ./config.json is the last source.
     """
-    name = chosen_profile(profile_option)
-    if config is not None and name:
-        where = "--profile" if profile_option else "the AA_PROFILE variable"
+    if config is not None and profile_option:
         return Lookup(
-            profile=name,
+            profile=profile_option,
             error=ConfigError(
-                PROFILE_AND_CONFIG.format(name=name, where=where), "profile_and_config_both_given"
+                PROFILE_AND_CONFIG.format(name=profile_option, where="--profile"),
+                "profile_and_config_both_given",
             ),
         )
-    path = config
-    if path is None and Path("config.json").exists():
-        path = Path("config.json")
+    if config is not None:
+        return _look_up(config, None, True, "flag_config")
+    name = chosen_profile(profile_option)
+    path = Path("config.json") if Path("config.json").exists() else None
     kind = "flag_profile" if profile_option else "profile_variable"
-    return _look_up(path, name, config is not None, kind)
+    return _look_up(path, name, False, kind)
 
 
 def load_credentials(
     path: Path | None, profile: str | None = None, *, from_option: bool = False
 ) -> Credentials:
-    """The credential of the profile, else of the AHD_* variables, else of the file at path,
-    else of the plain variables, else of the .env file in the working folder.
-
-    from_option is true when path came from --config. Then the file and all four variables
-    together are an error, so that neither is ignored without a word.
+    """The credential of the profile, else of the environment variables, else of the .env file
+    in the working folder, else of the file at path. from_option is true when path came from
+    --config, which then wins over every other source.
     """
-    look = _look_up(path, profile, from_option, "flag_profile")
+    look = (
+        _look_up(path, None, True, "flag_config")
+        if from_option and path is not None
+        else _look_up(path, profile, False, "flag_profile")
+    )
     if look.error is not None:
         raise look.error
     assert look.credentials is not None

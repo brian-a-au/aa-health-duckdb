@@ -39,11 +39,11 @@ ahd runs                           # list what is stored
 | Option | What it does |
 |---|---|
 | `--profile NAME` | Chooses the profile in `~/.aa/orgs/NAME`. The commands that sign in use its credential, `config.json`. The commands that read or write runs use its database, `ahd.duckdb`, unless `--db` names another file. `run` and `individual` use both. You can put it before or after the command. `AA_PROFILE` sets it too. See [Configuration](configuration.md). |
-| `--config PATH` | Uses this credential file instead of `./config.json`. It cannot be used with a profile, or when all four credential variables `AHD_ORG_ID`, `AHD_CLIENT_ID`, `AHD_SECRET` and `AHD_SCOPES` are set. For the commands that sign in. |
+| `--config PATH` | Uses this credential file. It wins over `AA_PROFILE`, the credential variables, the `.env` file and `./config.json`. It cannot be used with `--profile`. For the commands that sign in. |
 | `--company ID_OR_NAME` | Chooses the login company, by global company ID or by name, when the credential sees more than one. Without it, the tool uses the first one and prints its name. For the commands that sign in. |
 | `--db PATH` | Uses this database file. For the commands that read or write a database. |
 | `--verbose` | Writes debug detail to stderr. Put it before the command, e.g., `ahd --verbose run ...`. |
-| `--version` | Prints `ahd` and the version of the installed tool, e.g., `ahd 0.1.26`, and exits with 0. It runs no command, looks for no credential and makes no file. Use it without a command, e.g., `ahd --version`. |
+| `--version` | Prints `ahd` and the version of the installed tool, e.g., `ahd 0.2.0`, and exits with 0. It runs no command, looks for no credential and makes no file. Use it without a command, e.g., `ahd --version`. |
 
 The commands that sign in are `check`, `suites`, `segments`, `run` and `individual`. Each of them first prints where the credential came from, e.g., "Signed in using profile prod". The others never call Adobe. `runs`, `render`, `alerts` and `export` only read the database. `prune` deletes runs from it, and `import` adds runs to it. Only `run` and `import` create a new database. The other commands stop when the file does not exist. When `run` stops before it stores a run, e.g., because the sign-in fails, it removes the new file again, and the folders it made for it.
 
@@ -69,7 +69,7 @@ A segment ID that is not in the list still works. The tool uses the text as it i
 
 When nothing matches a dimension or metric, the tool suggests an ID such as `evar1`, or the name shown in Analysis Workspace.
 
-`--company` takes a global company ID or a name. Both match in any case, and spaces before or after the text are ignored. If two login companies match, the tool uses the first one that Adobe lists. It then prints one line on stderr that starts with "Warning: --company" and names how many matched and which one it used. Give the global company ID to choose another. From 0.2.0, a name that matches more than one company stops the command, as a name that matches none does. If none matches, the command stops. `ahd check` then prints its usage and exits with 2. The other commands exit with 1.
+`--company` takes a global company ID or a name. Both match in any case, and spaces before or after the text are ignored. A global company ID wins over a company name that is the same text. If a name matches more than one login company, the command stops and lists the companies that match. Give the global company ID to choose one. If none matches, the command stops too. `ahd check` then prints its usage and exits with 2. The other commands exit with 1.
 
 With several `--rsid` options, `ahd run` matches each one before it checks any suite. If one does not match, the command stops and checks no suite. A suite that you give twice, e.g., once by ID and once by name, is checked once.
 
@@ -160,7 +160,7 @@ It prints:
 - whether the secret is set. A secret that is set shows as `****`. No part of it is printed.
 - each source that holds a value and is not used, with the keys it lacks when it is partial
 - each problem, e.g., a missing key
-- each notice and warning that the other commands print on stderr. See [Notices and warnings](configuration.md#notices-and-warnings).
+- each warning that the other commands print on stderr. See [Notices and warnings](configuration.md#notices-and-warnings).
 
 It exits with 0 when the tool finds a whole credential, and with 1 when it does not. A profile together with `--config` is a problem here too, with exit code 1.
 
@@ -168,9 +168,10 @@ With `--format json`, the keys are `ok`, `profile`, `sources`, `credential`, `pr
 
 | Code | Meaning |
 |---|---|
-| `no_credential` | The tool found no credential, or `--config` came with all four `AHD_` variables. The message says which. |
+| `no_credential` | No source holds any of the four values. |
 | `file_unreadable` | The profile, the `--config` file or `./config.json` cannot be used. The file named by `--config` does not exist, or a file cannot be read, is not valid JSON or does not hold one JSON object. The message names the file and the problem. The tool stops there and does not use a source after it. |
-| `partial_source` | The source lacks one or more of the four keys. `missing` names them. |
+| `partial_source` | The source that the tool uses lacks one or more of the four keys. `missing` names them. The source is in `sources` with `skipped` set to `partial`. |
+| `variable_forms_differ` | A name is set with and without `AHD_` in front, e.g., `AHD_SECRET` and `SECRET`, with different values. |
 | `profile_not_found` | The profile does not exist. |
 | `invalid_profile_name` | The profile name is not valid. |
 | `profile_and_config_both_given` | The command got a profile and `--config`. |
@@ -570,8 +571,8 @@ ahd import backup/2026-11 --db data/other.duckdb
 | Code | Meaning |
 |---|---|
 | 0 | Everything worked. `alerts` printed at least one alert. |
-| 1 | The command failed. The message on stderr says why. `config` exits with 1 when it finds no whole credential, and prints why on stdout. `run` also exits with 1 when the run ends "failed". `prune` also exits with 1 when you answer no, or when a run that `--run` names is not stored. `alerts` also exits with 1 when a suite has no finished run. A variable that does not go with an option also gives 1, e.g., `AA_PROFILE` or all four credential variables with `--config`. |
-| 2 | An option is wrong, e.g., `--change-alert 12`, or two options do not go together, e.g., `--profile` with `--config`. The command prints its usage. `check` also exits with 2 when `--rsid` or `--company` matches nothing that the credential can see, or `--rsid` matches more than one suite. |
+| 1 | The command failed. The message on stderr says why. `config` exits with 1 when it finds no whole credential, and prints why on stdout. `run` also exits with 1 when the run ends "failed". `prune` also exits with 1 when you answer no, or when a run that `--run` names is not stored. `alerts` also exits with 1 when a suite has no finished run. |
+| 2 | An option is wrong, e.g., `--change-alert 12`, or two options do not go together, e.g., `--profile` with `--config`. The command prints its usage. `check` also exits with 2 when `--rsid` or `--company` matches nothing that the credential can see, or matches more than one suite or company. |
 | 3 | `run` or `individual` finished, but some columns or requests had problems. The report's status section lists them. After a run of several suites, at least one suite ended "partial" and none failed. |
 | 4 | `alerts` found no alerts in the chosen runs. See [Exit codes of alerts](#exit-codes-of-alerts). |
 | 5 | `check` found limited access, or a check could not be run. `check` or `suites` found no report suites. Version 0.1.22 and older exited with 2 in these cases. |

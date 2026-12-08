@@ -1,7 +1,7 @@
 {
   "spec": "adobe-credentials/v1",
   "tool": "aa-health-duckdb",
-  "tool_version": "0.1.26",
+  "tool_version": "0.2.0",
   "not_applicable": [
     {
       "rule": "L1.1",
@@ -21,32 +21,6 @@
     }
   ],
   "differences": [
-    {
-      "rule": "L3.1",
-      "cases": [
-        "lookup-002",
-        "lookup-005",
-        "lookup-006"
-      ],
-      "summary": "ahd uses the first of these: a profile from --profile or AA_PROFILE, all four AHD_ variables, a config file from --config or ./config.json, the variables ORG_ID, CLIENT_ID, SECRET and SCOPES, and the .env file in the working folder. So ./config.json wins over the plain variables and over .env. --config together with AA_PROFILE, or together with all four AHD_ variables, stops the command. ahd prints the notice plain_variables_not_used or dotenv_and_config_differ when the order of the standard would give another credential.",
-      "planned": "0.2.0"
-    },
-    {
-      "rule": "L3.2",
-      "cases": [
-        "partial-001",
-        "partial-002",
-        "partial-004",
-        "forms-004"
-      ],
-      "summary": "When only some of the AHD_ variables are set, each one replaces the same key of the config file, and ahd prints the notice mixed_sources. A partial set of the plain variables, or a partial .env file, beside a config file is not read, and ahd prints the notice partial_source_skipped. When the AHD_ names and the plain names hold different values, ahd uses the AHD_ names and prints the notice variable_forms_differ.",
-      "planned": "0.2.0"
-    },
-    {
-      "rule": "L2.5",
-      "summary": "Only the part about a name in an option that matches more than one thing. When the name in --company matches more than one login company, ahd uses the first one in the order of Adobe's answer, as it did before. It prints one warning on stderr that says how many companies matched and which one it used. The output and the exit code stay as they are. A --company that matches no login company is a usage error, as the rule says.",
-      "planned": "0.2.0"
-    },
     {
       "rule": "L2.5",
       "summary": "Only the part about the JSON of the live test. When ahd check --format json finds no credential, or the lookup stops with a problem, ahd prints the error on stderr, prints no JSON and exits with 1. The live test schema of version 1 has no shape for a run that has no credential, and the standard keeps this as a known fault of version 1."

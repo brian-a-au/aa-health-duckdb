@@ -146,8 +146,6 @@ class SignIn:
     # How many login companies the credential can see. With more than one, the caller can
     # say which one was used.
     companies: int = 1
-    # How many login companies match the --company option. The first one is used.
-    matches: int = 1
 
 
 def _json(resp: Any) -> Any:
@@ -311,9 +309,8 @@ def header_for(token: str, creds: Credentials, company_id: str) -> dict:
 
 def find_company(
     session: Any, token: str, creds: Credentials, company_id: str | None
-) -> tuple[str, str, int, int]:
-    """The chosen login company as (global company ID, name, how many the credential sees,
-    how many match company_id)."""
+) -> tuple[str, str, int]:
+    """The chosen login company as (global company ID, name, how many the credential sees)."""
     resp = _tried(
         lambda: session.get(
             DISCOVERY_URL,
@@ -372,15 +369,23 @@ def find_company(
     if not companies:
         raise SignInError(NO_COMPANY, "no_product_access", PRODUCT_ACCESS)
     if company_id is None:
-        return companies[0][0], companies[0][1], len(companies), 1
+        return companies[0][0], companies[0][1], len(companies)
     # The login company may be given by its global company ID or by its name.
     wanted = company_id.strip().lower()
-    matches = [(cid, name) for cid, name in companies if wanted in (cid.lower(), name.lower())]
-    if matches:
-        # The standard asks for a usage error when more than one company matches. Until 0.2.0
-        # the first match is used, as before, and the caller warns with the count.
+    # A global company ID names one company, so it wins over a name that is the same text.
+    matches = [(cid, name) for cid, name in companies if wanted == cid.lower()] or [
+        (cid, name) for cid, name in companies if wanted == name.lower()
+    ]
+    if len(matches) == 1:
         cid, name = matches[0]
-        return cid, name, len(companies), len(matches)
+        return cid, name, len(companies)
+    if matches:
+        # The live test of the Adobe credentials standard, rule L2.5, asks for a usage error.
+        found = ", ".join(f"{inert(name) or '(no name)'} ({inert(cid)})" for cid, name in matches)
+        raise OptionNameError(
+            f"--company {company_id!r} matches {len(matches)} login companies: {found}. "
+            "Give the global company ID to choose one."
+        )
     names = ", ".join(f"{inert(name) or '(no name)'} ({inert(cid)})" for cid, name in companies)
     # A name in --company is not a result of the sign-in, so this is an OptionNameError.
     raise OptionNameError(
@@ -391,9 +396,9 @@ def find_company(
 def sign_in(session: Any, creds: Credentials, company_id: str | None = None) -> SignIn:
     token = get_token(session, creds)
     try:
-        cid, name, count, matches = find_company(session, token, creds, company_id)
+        cid, name, count = find_company(session, token, creds, company_id)
     except requests.RequestException as e:
         # The error keeps its type and its text. The note only says which step failed.
         e.add_note(AFTER_TOKEN)
         raise
-    return SignIn(cid, header_for(token, creds, cid), name, count, matches)
+    return SignIn(cid, header_for(token, creds, cid), name, count)

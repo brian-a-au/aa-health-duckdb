@@ -535,7 +535,12 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _profile(args: argparse.Namespace) -> str | None:
-    return chosen_profile(getattr(args, "profile", None) or args.top_profile)
+    """The profile of the command. --config wins over the AA_PROFILE variable, so with --config
+    the command uses no profile, also for its database."""
+    flag = getattr(args, "profile", None) or args.top_profile
+    if getattr(args, "config", None) is not None and not flag:
+        return None
+    return chosen_profile(flag)
 
 
 def _db_path(args: argparse.Namespace) -> Path:
@@ -560,8 +565,8 @@ def _check_options(args: argparse.Namespace) -> None:
     later and exits with 1, as other configuration problems do."""
     profile = getattr(args, "profile", None) or args.top_profile
     if getattr(args, "config", None) is not None and profile and args.command != "config":
-        # A profile always wins, so --config would be ignored without a word. ahd config
-        # reports the two options as a problem instead, as it does for every other problem.
+        # The standard makes the two options together an error, rule L3.1. ahd config
+        # reports them as a problem instead, as it does for every other problem.
         message = PROFILE_AND_CONFIG.format(name=profile, where="--profile")
         _print_error_line(ConfigError(message, "profile_and_config_both_given"))
         args.usage_error(message)
@@ -586,8 +591,6 @@ def _credentials(args: argparse.Namespace) -> Credentials:
     stderr, so that it never mixes with the output of the command."""
     look = _find(args)
     if look.error is not None:
-        # _check_options already stopped --profile with --config, so a profile here that came
-        # with --config is from AA_PROFILE.
         raise look.error
     # The standard gives the form "Notice [code]: message" and none for a warning, so a
     # warning keeps its form.
@@ -611,17 +614,6 @@ def _connect(
     client = factory(creds, company_id=company) if company else factory(creds)
     # Only the name of the source, never a value from it.
     say(f"Signed in using {creds.source}")
-    matches = getattr(client, "company_matches", 1)
-    if company and matches > 1:
-        # The standard asks for a usage error here. Until 0.2.0 the first match is used, as
-        # before, so the warning goes to stderr and changes neither the output nor the code.
-        used = getattr(client, "company_name", "") or "(no name)"
-        print(
-            f"Warning: --company {inert(company)!r} matches {matches} login companies. Using "
-            f"{inert(used)} ({inert(client.company_id)}). Give the global company ID to choose "
-            "another.",
-            file=sys.stderr,
-        )
     count = getattr(client, "companies", 1)
     if count > 1 and not company:
         name = getattr(client, "company_name", "") or "(no name)"
@@ -664,6 +656,8 @@ def _config(args: argparse.Namespace) -> int:
         where = f" ({source.path})" if source.path else ""
         if source.skipped == "partial":
             why = f"it lacks {', '.join(source.missing)}"
+        elif look.credentials is None:
+            why = "the lookup stopped at a source before it"
         else:
             why = "another source is used first"
         print(f"  {source.name}{where}: {why}. It holds {', '.join(source.fields)}.")
@@ -992,6 +986,10 @@ def _render_command(args: argparse.Namespace, run_id: int) -> str:
         words += ["--db", _shell_word(str(args.db))]
     elif profile := _profile(args):
         words += ["--profile", _shell_word(profile)]
+    elif chosen_profile(None):
+        # --config won over AA_PROFILE, so the run is in the default file. ahd render has no
+        # --config and would follow AA_PROFILE, so the command names the file.
+        words += ["--db", _shell_word(DEFAULT_DB)]
     return " ".join(words)
 
 

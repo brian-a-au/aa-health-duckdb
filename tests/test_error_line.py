@@ -102,18 +102,24 @@ def _bad_profile_name_for_run(monkeypatch):
     return ["run", "--profile", "../other", "--rsid", "one"]
 
 
-def _profile_variable_and_config(monkeypatch):
-    _file(profile_dir("prod") / "config.json", A)
-    _file(Path("other.json"), A)
-    monkeypatch.setenv("AA_PROFILE", "prod")
-    return ["suites", "--config", "other.json"]
+def _partial_plain_variables(monkeypatch):
+    _file(Path("config.json"), A)
+    monkeypatch.setenv("ORG_ID", A["org_id"])
+    return ["suites"]
 
 
-def _config_and_variables(monkeypatch):
-    _file(Path("other.json"), A)
+def _partial_dotenv(monkeypatch):
+    _file(Path("config.json"), A)
+    Path(".env").write_text(f"ORG_ID={A['org_id']}\n", encoding="utf-8")
+    return ["suites"]
+
+
+def _variable_forms_differ(monkeypatch):
     for key, value in A.items():
         monkeypatch.setenv(f"AHD_{key.upper()}", value)
-    return ["suites", "--config", "other.json"]
+        monkeypatch.setenv(key.upper(), value)
+    monkeypatch.setenv("CLIENT_ID", "another-client-id")
+    return ["suites"]
 
 
 CASES = {
@@ -127,9 +133,9 @@ CASES = {
     "config file that is not JSON": (_broken_config, "file_unreadable"),
     "invalid profile name": (_bad_profile_name, "invalid_profile_name"),
     "invalid profile name for run": (_bad_profile_name_for_run, "invalid_profile_name"),
-    "AA_PROFILE and --config": (_profile_variable_and_config, "profile_and_config_both_given"),
-    # The config check reports this case with the code no_credential too.
-    "--config and all four AHD_ variables": (_config_and_variables, "no_credential"),
+    "partial plain variables beside a config file": (_partial_plain_variables, "partial_source"),
+    "partial .env beside a config file": (_partial_dotenv, "partial_source"),
+    "AHD_ and plain names that differ": (_variable_forms_differ, "variable_forms_differ"),
 }
 # ahd config takes no --rsid and opens no database.
 CONFIG_CASES = [
