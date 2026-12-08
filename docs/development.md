@@ -152,3 +152,22 @@ uv run python scripts/make_showcase.py --out docs
 This writes `docs/showcase.gif` and `docs/showcase.png`.
 
 `tests/test_showcase.py` opens each scene of the slideshow in Chrome, without FFmpeg. It fails when a scene keeps a part of the report that is gone, or when a scene's setup script fails. Run the script again after you change what a scene shows.
+
+## The example report on GitHub Pages
+
+The [example report](https://brian-a-au.github.io/aa-health-duckdb/) is one whole report of the latest release, filled with the synthetic data of `scripts/make_showcase.py`. It uses no Adobe API, credential or customer data. To build it yourself, run:
+
+```
+uv run python scripts/make_demo.py --out site
+```
+
+This writes `site/index.html` and an empty `site/.nojekyll`, which tells GitHub Pages to serve the files as they are. It needs no Chrome and no FFmpeg.
+
+`.github/workflows/pages.yml` publishes the page:
+
+- It starts when the release workflow passed for a pushed tag. A dry run of the release workflow does not start it.
+- It checks out the tag of the latest GitHub release and builds the page with the code of that tag. So the page always shows the latest release.
+- Only its deploy job can write to GitHub Pages, in the `github-pages` environment.
+- To build the page again, open the workflow on GitHub and choose "Run workflow".
+
+GitHub Pages must use "GitHub Actions" as its source, under Settings, Pages. `tests/test_demo.py` builds the page and checks the workflow.

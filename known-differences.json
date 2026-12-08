@@ -1,7 +1,7 @@
 {
   "spec": "adobe-credentials/v1",
   "tool": "aa-health-duckdb",
-  "tool_version": "0.2.0",
+  "tool_version": "0.2.1",
   "not_applicable": [
     {
       "rule": "L1.1",

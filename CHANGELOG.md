@@ -2,6 +2,14 @@
 
 This file lists the changes in each release. The version numbers follow [Semantic Versioning](https://semver.org/). Until 1.0.0, a minor release, e.g., 0.2.0, may change the database layout or the command options. A patch release holds fixes and additions that break nothing. The tool then asks you to start a new database file, and this file says so.
 
+## 0.2.1 (2026-12-08)
+
+This release adds an example report on GitHub Pages. The tool, the database layout (version 7) and the views (version 9) stay as they are in 0.2.0.
+
+**New**
+
+- An [example report](https://brian-a-au.github.io/aa-health-duckdb/) on GitHub Pages shows one whole report of the latest release, filled with synthetic data. A new workflow builds it after each release with `scripts/make_demo.py`. The tool itself does not change.
+
 ## 0.2.0 (2026-12-08)
 
 This release can change which credential the tool uses. The tool now looks for the credential in the order of the Adobe credentials standard, Level 3, and takes all four values from one source. Before, it printed a notice where this order would give another result. The database layout stays at version 7, and the views stay at version 9, so every file keeps working as it is.
