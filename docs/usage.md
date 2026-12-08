@@ -43,7 +43,7 @@ ahd runs                           # list what is stored
 | `--company ID_OR_NAME` | Chooses the login company, by global company ID or by name, when the credential sees more than one. Without it, the tool uses the first one and prints its name. For the commands that sign in. |
 | `--db PATH` | Uses this database file. For the commands that read or write a database. |
 | `--verbose` | Writes debug detail to stderr. Put it before the command, e.g., `ahd --verbose run ...`. |
-| `--version` | Prints `ahd` and the version of the installed tool, e.g., `ahd 0.1.26`, and exits with 0. It runs no command, looks for no credential and makes no file. Use it without a command, e.g., `ahd --version`. |
+| `--version` | Prints `ahd` and the version of the installed tool, e.g., `ahd 0.2.0`, and exits with 0. It runs no command, looks for no credential and makes no file. Use it without a command, e.g., `ahd --version`. |
 
 The commands that sign in are `check`, `suites`, `segments`, `run` and `individual`. Each of them first prints where the credential came from, e.g., "Signed in using profile prod". The others never call Adobe. `runs`, `render`, `alerts` and `export` only read the database. `prune` deletes runs from it, and `import` adds runs to it. Only `run` and `import` create a new database. The other commands stop when the file does not exist. When `run` stops before it stores a run, e.g., because the sign-in fails, it removes the new file again, and the folders it made for it.
 
