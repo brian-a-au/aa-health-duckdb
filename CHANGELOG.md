@@ -2,7 +2,9 @@
 
 This file lists the changes in each release. The version numbers follow [Semantic Versioning](https://semver.org/). Until 1.0.0, a minor release, e.g., 0.2.0, may change the database layout or the command options. A patch release holds fixes and additions that break nothing. The tool then asks you to start a new database file, and this file says so.
 
-## Unreleased
+## 0.1.26 (2026-12-08)
+
+This release gives the lines on stderr of the credential lookup the form that the Adobe credentials standard advises: `Error [code]: message` for an error that stops the lookup, and `Notice [code]: message` for a notice. No lookup result and no exit code changes, so the tool finds the same credential as 0.1.25 in every setup. Nothing on stdout changes. The database layout stays at version 7, and the views stay at version 9, so every file keeps working as it is.
 
 **Changes**
 
