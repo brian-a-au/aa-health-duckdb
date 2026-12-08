@@ -10,6 +10,10 @@ This file lists the changes in each release. The version numbers follow [Semanti
 - `ahd config` reports such a problem on stdout as before, and now also prints the same line on stderr. `--profile` with `--config` on the command line prints the line before the usage of the command. Other errors still start with `Error:`. No lookup result, no exit code and nothing on stdout changes.
 - Each notice of the credential lookup on stderr now has the form `Notice [code]: message`, e.g., `Notice [plain_variables_not_used]: The variables ORG_ID, CLIENT_ID, SECRET and SCOPES are set. ...`. It was `Notice (code): message` before. This is the form that the section "Lines on stderr" of the standard advises, so the notice lines and the error lines on stderr now use one form. The message is the same, the line is printed once per run, and a terminal control character in it, e.g., from a file name, is now shown as `?`. A warning keeps the form `Warning (code): message`, because the standard gives no form for a warning. `ahd config` lists its notices on stdout in the form `Notice (code): message` as before. No lookup result, no exit code and nothing on stdout changes.
 
+**For contributors**
+
+- A pull request is now squashed into one commit on `main`, e.g., with `gh pr merge --squash`. The Dependabot workflow turns on auto-merge with a squash too. `AGENTS.md` and [Development](docs/development.md#release-a-new-version) say so, and the release steps tag the release commit on `main`.
+
 ## 0.1.25 (2026-12-01)
 
 This release adds the option `ahd --version`. It also adds a check of the version files to the release and lint workflows. No lookup result and no exit code of an existing command changes, so the tool finds the same credential as 0.1.24 in every setup. The database layout stays at version 7, and the views stay at version 9, so every file keeps working as it is.

@@ -1,6 +1,6 @@
 # Turns on auto-merge for the pull requests of Dependabot that hold only
-# minor or patch updates. GitHub then merges such a pull request with a
-# merge commit once every required check passes. A major update is left
+# minor or patch updates. GitHub then squashes such a pull request into
+# one commit on main once every required check passes. A major update is left
 # for the maintainer to review and merge.
 name: dependabot auto-merge
 
@@ -24,7 +24,7 @@ jobs:
 
       - name: Turn on auto-merge for a minor or patch update
         if: steps.metadata.outputs.update-type == 'version-update:semver-minor' || steps.metadata.outputs.update-type == 'version-update:semver-patch'
-        run: gh pr merge --auto --merge "$PR_URL"
+        run: gh pr merge --auto --squash "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

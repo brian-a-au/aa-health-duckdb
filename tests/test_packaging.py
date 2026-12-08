@@ -69,7 +69,7 @@ def test_dependabot_auto_merge_is_only_for_minor_and_patch_updates():
     assert "github.event.pull_request.user.login == 'dependabot[bot]'" in workflow
     assert "version-update:semver-minor" in workflow and "version-update:semver-patch" in workflow
     assert "semver-major" not in workflow
-    assert 'gh pr merge --auto --merge "$PR_URL"' in workflow
+    assert 'gh pr merge --auto --squash "$PR_URL"' in workflow
 
 
 def test_the_release_workflow_checks_the_package_data_of_the_wheel():
@@ -315,7 +315,7 @@ def test_no_release_step_waits_for_a_person():
     """The docs say that the tag push publishes, and tell no one to approve anything."""
     text = (ROOT / "docs" / "development.md").read_text(encoding="utf-8")
     release = text.split("## Release a new version", 1)[1].split("\n## ", 1)[0]
-    assert 'git tag -s v0.2.0 <merge commit> -m "Release v0.2.0"' in release
+    assert 'git tag -s v0.2.0 <release commit> -m "Release v0.2.0"' in release
     assert "publishes to PyPI with no further approval" in release
     for word in ("approve", "reviewer"):
         assert word not in release.lower(), word

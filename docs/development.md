@@ -54,7 +54,7 @@ A run fails if branch coverage drops below 95 percent.
 - lint with the type check, actionlint and the lockfile check
 - the 3 CodeQL jobs
 
-Merge with a merge commit, e.g., `gh pr merge --merge`.
+Squash the commits of a pull request into one commit on `main`, e.g., `gh pr merge --squash`.
 
 CodeQL scans the code for every push to `main`, every pull request and once a week, with GitHub's security and quality queries. It checks the Python code, the report's page script `report.js` and the workflow files. Its results are under Security, Code scanning on GitHub.
 
@@ -64,7 +64,7 @@ Dependabot keeps the dependencies up to date. `.github/dependabot.yml` sets it u
 - The minor and patch updates of each kind come in one pull request. Each major update comes in its own pull request.
 - It also opens a pull request soon after GitHub learns of a security problem in a dependency. Its alerts are under Security, Dependabot on GitHub.
 
-These pull requests run the same checks as any other. `.github/workflows/dependabot-auto-merge.yml` turns on auto-merge for a pull request that holds only minor or patch updates. GitHub then merges it with a merge commit once every required check passes. Review each major update yourself and merge it with a merge commit when its checks pass.
+These pull requests run the same checks as any other. `.github/workflows/dependabot-auto-merge.yml` turns on auto-merge for a pull request that holds only minor or patch updates. GitHub then squashes it into one commit on `main` once every required check passes. Review each major update yourself and squash it when its checks pass.
 
 ## Check a change against Adobe
 
@@ -86,7 +86,7 @@ Run it before the change to see the problem, and again after the change to see i
 
 ## Release a new version
 
-The tool is on PyPI as [aa-health-duckdb](https://pypi.org/project/aa-health-duckdb/). Pushing a signed tag `vX.Y.Z` starts `.github/workflows/release.yml`. The tag push publishes to PyPI with no further approval, so the tag is the release decision. Push it only after the maintainer gave the go for that exact merge commit. The workflow works like the release workflow of sdr-visualizer, and has four jobs:
+The tool is on PyPI as [aa-health-duckdb](https://pypi.org/project/aa-health-duckdb/). Pushing a signed tag `vX.Y.Z` starts `.github/workflows/release.yml`. The tag push publishes to PyPI with no further approval, so the tag is the release decision. Push it only after the maintainer gave the go for that exact commit on `main`. The workflow works like the release workflow of sdr-visualizer, and has four jobs:
 
 1. **build** checks and builds the package:
    - checks that the tagged commit is on `main`
@@ -109,14 +109,14 @@ To release:
 
 1. In a pull request, set the new `version` in `pyproject.toml`, run `uv lock`, put the same version in `tool_version` of `known-differences.json`, and add a section to `CHANGELOG.md`, e.g., `## 0.2.0 (2026-12-01)`. `uv run python scripts/check_version_sync.py` fails until `uv.lock` and `known-differences.json` hold the new version. Also put the new tag in the download links of the alert scripts in `docs/email-alerts.md` and `docs/slack-alerts.md`, e.g., `v0.2.0`. `test_script_downloads_link_to_the_release_of_this_version` fails until you do. The links work once the tag is pushed. The same two pages also write the version in their text. Put the new tag in the sentence "The link holds a version", and the next patch version, e.g., `v0.2.1`, in the sentence about a newer `ahd`. `test_script_download_pages_name_this_version_in_their_text` fails until you do. Follow [Semantic Versioning](https://semver.org/). Until 1.0.0, raise the minor version, e.g., 0.2.0, for a change that can break a user's file or script: a new database layout, or a changed or removed command or option. Raise the patch version, e.g., 0.1.1, for fixes and for additions that break nothing, e.g., a new command.
 2. If the release changes how the tool reads Adobe, e.g., a changed expansion, run the [live check](#check-a-change-against-adobe) on the branch before you merge. Use one suite that the change touches, and send no other request to that suite before the check. Write the result in the pull request as counts, without the suite ID or component names, because the repository is public. Do not release while the script reports a NULL that the change should fill.
-3. Merge the pull request with `gh pr merge --merge`, and wait for the checks on `main` to pass.
+3. Squash the pull request into one commit on `main` with `gh pr merge --squash`, and wait for the checks on `main` to pass.
 4. Optionally, open the release workflow on GitHub and choose "Run workflow". It runs the build job only, as a dry run, and uploads nothing. Nothing waits for an approval after the tag, so this is the last check before the upload.
-5. Get the maintainer's go for the merge commit, by its hash. The tag push publishes to PyPI with no further approval. An AI coding agent may carry out these steps, the tag push included, only when the maintainer asks for that version in the same session. A run that nobody watches, e.g., a scheduled job, never pushes a release tag.
-6. Make a signed, annotated tag on the merge commit, check its signature with `git tag -v`, and push only that tag. Put the full hash of the merge commit in place of `<merge commit>`:
+5. Get the maintainer's go for the release commit on `main`, by its hash. The tag push publishes to PyPI with no further approval. An AI coding agent may carry out these steps, the tag push included, only when the maintainer asks for that version in the same session. A run that nobody watches, e.g., a scheduled job, never pushes a release tag.
+6. Make a signed, annotated tag on the release commit, check its signature with `git tag -v`, and push only that tag. Put the full hash of the release commit in place of `<release commit>`:
 
    ```
    git fetch origin
-   git tag -s v0.2.0 <merge commit> -m "Release v0.2.0"
+   git tag -s v0.2.0 <release commit> -m "Release v0.2.0"
    git tag -v v0.2.0
    git push origin v0.2.0
    ```
