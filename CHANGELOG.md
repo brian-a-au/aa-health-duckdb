@@ -2,6 +2,23 @@
 
 This file lists the changes in each release. The version numbers follow [Semantic Versioning](https://semver.org/). Until 1.0.0, a minor release, e.g., 0.2.0, may change the database layout or the command options. A patch release holds fixes and additions that break nothing. The tool then asks you to start a new database file, and this file says so.
 
+## Unreleased
+
+This release can change which credential the tool uses. It is meant to be 0.2.0. The tool now looks for the credential in the order of the Adobe credentials standard, Level 3, and takes all four values from one source. Before, it printed a notice where this order would give another result. The database layout stays at version 7, and the views stay at version 9, so every file keeps working as it is.
+
+**Changes that can change the credential**
+
+- The tool uses the first source that holds any of the four values, in this order: `--profile` or `--config`, the `AA_PROFILE` variable, the environment variables, the `.env` file in the working folder, and `./config.json`. Before, `./config.json` came before the plain variables `ORG_ID`, `CLIENT_ID`, `SECRET` and `SCOPES` and before the `.env` file. [What changed in 0.2.0](docs/configuration.md#what-changed-in-020) lists each setup that now gives another result.
+- A source that holds only some of the four values stops the command with `Error [partial_source]: Missing credential keys in ...`. The message names the source and the missing keys. Before, a few `AHD_` variables took the place of the same keys of a config file, and a partial set of the plain variables or a partial `.env` file was skipped.
+- The environment variables are one source. Each name can have `AHD_` in front or not, e.g., `AHD_SECRET` or `SECRET`. When both forms of a name are set with different values, the command stops with `Error [variable_forms_differ]: ...`. Before, the tool used the `AHD_` name.
+- `--config` wins over `AA_PROFILE` and over the variables. Before, `--config` with `AA_PROFILE`, or with all four `AHD_` variables, stopped the command. With `--config`, the tool now uses no profile, also not for the database. `--profile` with `--config` still stops the command.
+- A name in `--company` that more than one login company has stops the command and lists the companies that match. `ahd check` exits with 2, as for a name that matches none. Before, the tool used the first match and printed a warning. A global company ID now wins over a company name that is the same text.
+
+**Other changes**
+
+- The tool prints no line that starts with "Notice" any more, because the lookup now follows the order that the notices told about.
+- `known-differences.json` no longer lists the rules L3.1 and L3.2, or the part of L2.5 about `--company`.
+
 ## 0.1.26 (2026-12-08)
 
 This release gives the lines on stderr of the credential lookup the form that the Adobe credentials standard advises: `Error [code]: message` for an error that stops the lookup, and `Notice [code]: message` for a notice. No lookup result and no exit code changes, so the tool finds the same credential as 0.1.25 in every setup. Nothing on stdout changes. The database layout stays at version 7, and the views stay at version 9, so every file keeps working as it is.

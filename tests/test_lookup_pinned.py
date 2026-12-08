@@ -1,8 +1,12 @@
-"""The credential that each combination of sources gives, as of release 0.1.22.
+"""The credential that each combination of sources gives, from release 0.2.0.
 
-Each test runs a whole command and reads the credential that reaches the sign-in. The plain
-variables ORG_ID, CLIENT_ID, SECRET and SCOPES and a .env file in the working folder are added
-to every combination that already gave a result in 0.1.22. They must not change it.
+From 0.2.0 ahd follows the Level 3 rules of the Adobe credentials standard, version 1. The
+first source that holds any credential value gives the whole credential, in this order:
+--profile or --config, the AA_PROFILE variable, the environment variables, the .env file in
+the working folder, and the config.json file in the working folder. A source that holds only
+some of the four values stops the command. Each test runs a whole command and reads the
+credential that reaches the sign-in. A change that changes any of these results changes which
+credential the tool uses, and needs a minor release.
 """
 
 import json
@@ -36,23 +40,16 @@ C = {
     "scopes": "openid,AdobeID",
 }
 FIELDS = ("org_id", "client_id", "secret", "scopes")
-EXTRAS = ("nothing", "plain variables", ".env", "plain variables and .env")
+# The sources below the environment variables, which a test can add to show that they do not
+# change the result.
+BELOW = ("nothing", ".env", "config.json", ".env and config.json")
 
 
-@pytest.fixture(params=EXTRAS)
-def folder(request, tmp_path, monkeypatch):
-    """An empty working folder, with the plain variables or a .env file or both."""
+@pytest.fixture(autouse=True)
+def folder(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     for name in ("ORG_ID", "CLIENT_ID", "SECRET", "SCOPES"):
         monkeypatch.delenv(name, raising=False)
-    if "plain" in request.param:
-        for key, value in C.items():
-            monkeypatch.setenv(key.upper(), value)
-    if ".env" in request.param:
-        lines = [f"{key.upper()}={value}" for key, value in C.items()]
-        # A .env file must not choose the profile or the anomaly method either.
-        lines += ["AA_PROFILE=fromdotenv", "AHD_ANOMALY_METHOD=no-such-method"]
-        (tmp_path / ".env").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return tmp_path
 
 
@@ -68,10 +65,25 @@ def _profile(name: str, values: dict) -> None:
     _file(profile_dir(name) / "config.json", values)
 
 
-def _variables(monkeypatch, values: dict, *leave_out: str) -> None:
+def _variables(monkeypatch, values: dict, prefix: str = "AHD_", *leave_out: str) -> None:
     for key, value in values.items():
         if key not in leave_out:
-            monkeypatch.setenv(f"AHD_{key.upper()}", value)
+            monkeypatch.setenv(f"{prefix}{key.upper()}", value)
+
+
+def _dotenv(folder: Path, values: dict) -> None:
+    lines = [f"{key.upper()}={value}" for key, value in values.items()]
+    # A .env file must not choose the profile or the anomaly method.
+    lines += ["AA_PROFILE=fromdotenv", "AHD_ANOMALY_METHOD=no-such-method"]
+    (folder / ".env").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _below(folder: Path, which: str, values: dict) -> None:
+    """Add the sources below the environment variables that which names."""
+    if ".env" in which:
+        _dotenv(folder, values)
+    if "config.json" in which:
+        _file(folder / "config.json", values)
 
 
 def _run(capsys, *options: str):
@@ -102,19 +114,23 @@ def test_the_profile_option_wins_over_everything(folder, monkeypatch, capsys):
     _profile("other", B)
     monkeypatch.setenv("AA_PROFILE", "other")
     _variables(monkeypatch, B)
-    _file(folder / "config.json", B)
+    _variables(monkeypatch, B, "")
+    _below(folder, ".env and config.json", B)
     assert _run(capsys, "--profile", "prod")[:2] == (0, (A, "profile prod"))
 
 
-def test_the_profile_variable_wins_over_the_variables_and_the_file(folder, monkeypatch, capsys):
+@pytest.mark.parametrize("which", BELOW)
+def test_the_profile_variable_wins_over_the_variables_and_the_files(
+    folder, monkeypatch, capsys, which
+):
     _profile("prod", A)
     monkeypatch.setenv("AA_PROFILE", "prod")
     _variables(monkeypatch, B)
-    _file(folder / "config.json", B)
+    _below(folder, which, C)
     assert _run(capsys)[:2] == (0, (A, "profile prod"))
 
 
-def test_a_profile_alone_is_used(folder, monkeypatch, capsys):
+def test_a_profile_alone_is_used(monkeypatch, capsys):
     _profile("prod", A)
     assert _run(capsys, "--profile", "prod")[:2] == (0, (A, "profile prod"))
     monkeypatch.setenv("AA_PROFILE", "prod")
@@ -128,7 +144,7 @@ def test_a_profile_that_does_not_exist_stops_the_command(folder, monkeypatch, ca
     assert (code, found) == (1, None) and "Profile 'missing' was not found" in err
 
 
-def test_a_profile_without_a_key_stops_the_command(folder, monkeypatch, capsys):
+def test_a_profile_without_a_key_stops_the_command(monkeypatch, capsys):
     _profile("prod", {k: v for k, v in A.items() if k != "scopes"})
     _variables(monkeypatch, B)
     code, found, err = _run(capsys, "--profile", "prod")
@@ -143,82 +159,105 @@ def test_a_profile_option_and_a_config_option_stop_the_command(folder, capsys):
     assert (code, found) == (2, None) and "Use a profile or --config, not both" in err
 
 
-def test_the_profile_variable_and_a_config_option_stop_the_command(folder, monkeypatch, capsys):
-    _profile("prod", A)
+def test_a_config_option_wins_over_everything_but_a_profile_option(folder, monkeypatch, capsys):
+    _profile("prod", B)
     monkeypatch.setenv("AA_PROFILE", "prod")
-    path = _file(folder / "given.json", B)
-    code, found, err = _run(capsys, "--config", str(path))
-    assert (code, found) == (1, None)
-    assert "Use a profile or --config, not both" in err and "AA_PROFILE variable" in err
-
-
-def test_all_four_variables_win_over_the_file_in_the_folder(folder, monkeypatch, capsys):
-    _variables(monkeypatch, A)
-    _file(folder / "config.json", B)
-    assert _run(capsys)[:2] == (0, (A, "environment variables"))
-
-
-def test_all_four_variables_alone_are_used(folder, monkeypatch, capsys):
-    _variables(monkeypatch, A)
-    assert _run(capsys)[:2] == (0, (A, "environment variables"))
-
-
-def test_all_four_variables_and_a_config_option_stop_the_command(folder, monkeypatch, capsys):
-    _variables(monkeypatch, A)
-    path = _file(folder / "given.json", B)
-    code, found, err = _run(capsys, "--config", str(path))
-    assert (code, found) == (1, None) and "Use --config or the four variables" in err
-
-
-@pytest.mark.parametrize("option", [False, True], ids=["file in the folder", "config option"])
-def test_some_variables_win_over_the_same_keys_of_the_file(folder, monkeypatch, capsys, option):
-    _variables(monkeypatch, A, "secret", "scopes")
-    path = _file(folder / ("given.json" if option else "config.json"), B)
-    mixed = {**B, "org_id": A["org_id"], "client_id": A["client_id"]}
-    options = ("--config", str(path)) if option else ()
-    assert _run(capsys, *options)[:2] == (0, (mixed, f"{path.name} and environment variables"))
-
-
-@pytest.mark.parametrize("option", [False, True], ids=["file in the folder", "config option"])
-def test_a_file_alone_is_used(folder, capsys, option):
-    path = _file(folder / ("given.json" if option else "config.json"), A)
-    options = ("--config", str(path)) if option else ()
-    assert _run(capsys, *options)[:2] == (0, (A, path.name))
-
-
-def test_a_config_option_wins_over_the_file_in_the_folder(folder, capsys):
-    _file(folder / "config.json", B)
+    _variables(monkeypatch, B)
+    _variables(monkeypatch, B, "")
+    _below(folder, ".env and config.json", B)
     path = _file(folder / "given.json", A)
     assert _run(capsys, "--config", str(path))[:2] == (0, (A, "given.json"))
 
 
-def test_a_file_without_a_key_stops_the_command(folder, capsys):
+def test_a_config_option_without_a_key_stops_the_command(folder, monkeypatch, capsys):
+    """The variables do not fill in a key that the file lacks."""
+    _variables(monkeypatch, A)
+    path = _file(folder / "given.json", {k: v for k, v in A.items() if k != "secret"})
+    code, found, err = _run(capsys, "--config", str(path))
+    assert (code, found) == (1, None)
+    assert err == "Error [partial_source]: Missing credential keys in given.json: secret\n"
+
+
+@pytest.mark.parametrize("prefix", ["AHD_", ""], ids=["AHD_ names", "plain names"])
+@pytest.mark.parametrize("which", BELOW)
+def test_the_variables_win_over_the_files(folder, monkeypatch, capsys, prefix, which):
+    _variables(monkeypatch, A, prefix)
+    _below(folder, which, B)
+    assert _run(capsys)[:2] == (0, (A, "environment variables"))
+
+
+def test_each_name_can_come_from_either_form(monkeypatch, capsys):
+    _variables(monkeypatch, A, "AHD_", "secret", "scopes")
+    _variables(monkeypatch, A, "", "org_id")
+    assert _run(capsys)[:2] == (0, (A, "environment variables"))
+
+
+def test_the_two_forms_with_different_values_stop_the_command(monkeypatch, capsys):
+    _variables(monkeypatch, A)
+    _variables(monkeypatch, {**A, "secret": B["secret"]}, "")
+    code, found, err = _run(capsys)
+    assert (code, found) == (1, None)
+    assert err.startswith("Error [variable_forms_differ]: AHD_SECRET and SECRET are both set")
+    assert A["secret"] not in err and B["secret"] not in err
+
+
+@pytest.mark.parametrize("prefix", ["AHD_", ""], ids=["AHD_ names", "plain names"])
+@pytest.mark.parametrize("which", BELOW)
+def test_some_variables_stop_the_command(folder, monkeypatch, capsys, prefix, which):
+    """The files below do not fill in the keys that the variables lack."""
+    _variables(monkeypatch, A, prefix, "secret", "scopes")
+    _below(folder, which, B)
+    code, found, err = _run(capsys)
+    assert (code, found) == (1, None)
+    assert err == (
+        "Error [partial_source]: Missing credential keys in environment variables: SECRET (or "
+        "AHD_SECRET), SCOPES (or AHD_SCOPES)\n"
+    )
+
+
+@pytest.mark.parametrize("which", [".env", ".env and config.json"])
+def test_the_dotenv_file_wins_over_the_config_file(folder, capsys, which):
+    _dotenv(folder, A)
+    if "config.json" in which:
+        _file(folder / "config.json", B)
+    assert _run(capsys)[:2] == (0, (A, "the .env file"))
+
+
+def test_a_dotenv_file_without_a_key_stops_the_command(folder, capsys):
+    _dotenv(folder, {k: v for k, v in A.items() if k != "org_id"})
+    _file(folder / "config.json", B)
+    code, found, err = _run(capsys)
+    assert (code, found) == (1, None)
+    assert err == "Error [partial_source]: Missing credential keys in the .env file: ORG_ID\n"
+
+
+def test_the_config_file_alone_is_used(folder, capsys):
+    _file(folder / "config.json", A)
+    assert _run(capsys)[:2] == (0, (A, "config.json"))
+
+
+def test_a_config_file_without_a_key_stops_the_command(folder, capsys):
     _file(folder / "config.json", {k: v for k, v in A.items() if k != "secret"})
     code, found, err = _run(capsys)
     assert (code, found) == (1, None)
     assert err == "Error [partial_source]: Missing credential keys in config.json: secret\n"
 
 
-def test_a_file_that_is_not_json_stops_the_command(folder, capsys):
+def test_a_config_file_that_is_not_json_stops_the_command(folder, capsys):
     (folder / "config.json").write_text("{", encoding="utf-8")
     code, found, err = _run(capsys)
     assert (code, found) == (1, None) and "is not valid UTF-8 JSON" in err
 
 
-def test_some_variables_without_a_file_stop_the_command(folder, monkeypatch, capsys):
-    _variables(monkeypatch, A, "secret", "scopes")
-    code, found, err = _run(capsys)
-    assert (code, found) == (1, None)
-    assert err == (
-        "Error [partial_source]: Missing credential keys in environment variables: AHD_SECRET, "
-        "AHD_SCOPES\n"
-    )
+def test_a_config_file_that_is_not_json_is_not_read_when_a_source_above_it_is_used(
+    folder, monkeypatch, capsys
+):
+    (folder / "config.json").write_text("{", encoding="utf-8")
+    _variables(monkeypatch, A)
+    assert _run(capsys)[:2] == (0, (A, "environment variables"))
 
 
-def test_no_source_at_all_stops_the_command(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    for name in ("ORG_ID", "CLIENT_ID", "SECRET", "SCOPES"):
-        monkeypatch.delenv(name, raising=False)
+def test_no_source_at_all_stops_the_command(capsys):
     code, found, err = _run(capsys)
     assert (code, found) == (1, None) and err.startswith(
         "Error [no_credential]: No credential was found."

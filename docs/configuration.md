@@ -37,21 +37,19 @@ Copy them from the credential's page in the Adobe Developer Console. The scopes 
 
 ## Where the tool looks
 
-The tool uses the first of these that it finds:
+The tool uses the first of these sources that holds any of the four values:
 
-1. **A profile.** Pass `--profile <name>`, or set the `AA_PROFILE` environment variable. The tool reads `~/.aa/orgs/<name>/config.json`.
-2. **Environment variables.** Set all four of `AHD_ORG_ID`, `AHD_CLIENT_ID`, `AHD_SECRET` and `AHD_SCOPES`.
-3. **A config file.** Pass its path with `--config`, or put a file named `config.json` in the folder where you run the tool. If you also set some of the four `AHD_` variables, each one wins over the same key in the file.
-4. **The plain variables.** Set all four of `ORG_ID`, `CLIENT_ID`, `SECRET` and `SCOPES`. These are the names that the companion tools read.
-5. **A `.env` file.** Put a file named `.env` in the folder where you run the tool, with the same four names, e.g., `SECRET=...`. The tool reads only these four lines of the file. A value may be in quotes, and a line may start with `export`. A `#` after a closing quote or after a space starts a comment. It does not read a `.env` file in a folder above, and it puts nothing from the file into the environment. So the file cannot set `AA_PROFILE` or the `AHD_ANOMALY_` variables.
+1. **`--profile` or `--config`.** `--profile <name>` reads `~/.aa/orgs/<name>/config.json`. `--config <path>` reads the file at that path. The two options cannot be used together.
+2. **The `AA_PROFILE` variable.** It names a profile, as `--profile` does. `--config` wins over it.
+3. **Environment variables.** Set `ORG_ID`, `CLIENT_ID`, `SECRET` and `SCOPES`. These are the names that the companion tools read. The tool also reads each name with `AHD_` in front, e.g., `AHD_SECRET`. You can mix the two forms, e.g., `AHD_SECRET` and `ORG_ID`. When both forms of one name are set with different values, the tool stops.
+4. **A `.env` file.** Put a file named `.env` in the folder where you run the tool, with the four plain names, e.g., `SECRET=...`. The tool reads only these four lines of the file. A value may be in quotes, and a line may start with `export`. A `#` after a closing quote or after a space starts a comment. The tool reads each value as written, so `${NAME}` stays as it is. It does not read a `.env` file in a folder above, and it puts nothing from the file into the environment. So the file cannot set `AA_PROFILE` or the `AHD_ANOMALY_` variables.
+5. **`./config.json`.** A file named `config.json` in the folder where you run the tool.
 
-The tool reads the plain variables and the `.env` file only when the first three give nothing at all. So a setup that worked before 0.1.23 gets the same credential as before. The tool takes all four values from the plain variables or all four from the `.env` file, and does not mix the two.
+The tool takes all four values from the one source that it uses. It never fills in a missing value from another source. A source that holds only some of the four values stops the command with the error `partial_source`, which names the missing values, e.g., `Missing credential keys in environment variables: SECRET (or AHD_SECRET)`. This is the order of the Adobe credentials standard, which the companion tools share. Version 0.2.0 started to use it. [What changed in 0.2.0](#what-changed-in-020) lists the setups that now give another result.
 
-Run `ahd config` to see which source the tool uses. It makes no call to Adobe. See [config](usage.md#config).
+Run `ahd config` to see which source the tool uses, and which sources it did not use and why. It makes no call to Adobe. See [config](usage.md#config).
 
-A profile and `--config` cannot be used together. The tool stops and says so, also when the profile comes from `AA_PROFILE`.
-
-`--config` and all four credential variables cannot be used together either, because the tool would have to ignore one of them. The tool stops and says so. When all four variables are set and you do not give `--config`, the tool uses the variables and does not read `./config.json`.
+When you give `--config`, the tool uses no profile, also not for the database. So with `AA_PROFILE` set, `ahd run --config given.json` stores its runs in `./data/ahd.duckdb` and not in the folder of the profile.
 
 A `~` at the start of the `--config` path means your home folder, e.g., `--config "~/ahd/config.json"`, also in quotes.
 
@@ -61,29 +59,23 @@ When the tool finds no credential at all, it stops and lists the ways to give on
 
 The tool reads a profile or config file as UTF-8 JSON. It accepts the byte-order mark that Windows PowerShell 5 adds. If the file is missing, is not valid JSON, or does not hold one JSON object, the tool stops and names the file.
 
+### What changed in 0.2.0
+
+Before 0.2.0, the tool used another order, and it printed a line that starts with "Notice" where the order of the standard would give another result. From 0.2.0, the tool follows the order above and prints no such notice. These setups now give another result:
+
+- `ORG_ID`, `CLIENT_ID`, `SECRET` and `SCOPES` are all set, and `./config.json` exists. The tool now uses the variables. Before, it used the file.
+- The `.env` file holds all four values, and `./config.json` exists. The tool now uses the `.env` file. Before, it used `config.json`.
+- Some of the variables are set, with or without `AHD_`, and a config file holds the rest. The tool now stops with `partial_source`. Before, each variable took the place of the same key in the file. With `--config`, the tool now uses the file alone and does not read the variables.
+- Some of the plain variables are set, or the `.env` file holds some of the four names, and a config file exists. The tool now stops with `partial_source`. Before, it did not read them.
+- `AHD_SECRET` and `SECRET`, or another pair of the two forms, hold different values. The tool now stops with `variable_forms_differ`. Before, it used the `AHD_` name.
+- `--config` is given and all four `AHD_` variables are set. The tool now uses the file. Before, it stopped.
+- `--config` is given and `AA_PROFILE` is set. The tool now uses the file. Before, it stopped.
+
+To keep using a config file, unset the credential variables and remove or empty the `.env` file, or pass the file with `--config`.
+
 ### Notices and warnings
 
-Version 0.2.0 will look for the credential in another order, the one that the companion tools will share:
-
-1. `--profile` or `--config`
-2. `AA_PROFILE`
-3. The environment variables, with or without `AHD_` in front
-4. The `.env` file in the folder where you run the tool
-5. `./config.json`
-
-From 0.2.0, the tool also takes all four values from one source. A source that holds only some of them stops the command.
-
-Until then, the tool keeps its order. When the new order would give another result, a command that signs in prints one line on stderr in the form `Notice [code]: message`, e.g., `Notice [plain_variables_not_used]: The variables ORG_ID, CLIENT_ID, SECRET and SCOPES are set. ...`, and then goes on as before. The form comes from the Adobe credentials standard. A program that runs `ahd` and hides its stderr can find the line by its start and show it. The tool prints each notice once per run. The line never holds any part of the secret, and a terminal control character in it, e.g., from a file name, is shown as `?`. `ahd config` lists the same notices on stdout, in the form `Notice (code): message`. Each notice has a code:
-
-| Code | What it means | What you can do |
-|---|---|---|
-| `plain_variables_not_used` | `ORG_ID`, `CLIENT_ID`, `SECRET` and `SCOPES` are all set, and the tool uses `./config.json`. From 0.2.0, it uses the variables. | Unset the variables, or remove the file. |
-| `variable_forms_differ` | A variable is set with and without `AHD_` in front, e.g., `AHD_SECRET` and `SECRET`, with different values. The tool uses the `AHD_` name. From 0.2.0, it stops. | Set both to the same value, or unset one. |
-| `mixed_sources` | Some of the `AHD_` variables are set, and the other keys come from a config file. Each variable takes the place of the same key in the file. With `./config.json`, from 0.2.0 the tool stops. With `--config`, from 0.2.0 the tool uses the file alone and does not read the variables, so it stops only when the file lacks a key. | Without `--config`, set all four variables, or none. With `--config`, unset the `AHD_` variables and put all four keys in the file. With `--config`, all four variables stop the command. |
-| `partial_source_skipped` | Some of the plain variables are set, or the `.env` file holds some of the four names. The tool does not read them. From 0.2.0, it stops. | Set all four, or none. |
-| `dotenv_and_config_differ` | The `.env` file and `./config.json` hold different credentials. The tool uses `config.json`. From 0.2.0, it uses the `.env` file. | Keep one of the two files. |
-
-A notice never changes the result or the exit code of a command. A command that signs in prints it on stderr and never on stdout. Only `ahd config` prints the notices and the warning on stdout, as part of its report.
+The tool prints no notice in this version. A later version may print a line that starts with "Notice" in the form `Notice [code]: message`, when a rule of the Adobe credentials standard would change which credential it uses. A notice never changes the result or the exit code of a command.
 
 On macOS and Linux, the tool also prints one line that starts with "Warning (file_readable_by_others)" when other users of the computer can read a profile, a config file or a `.env` file that it read. Make the file private, e.g., with `chmod 600 config.json`. When the file is a link, the tool checks the file that the link points to. The tool does not check this on Windows.
 
@@ -93,10 +85,11 @@ When the tool cannot find a credential, it stops with one line on stderr in the 
 
 | Code | What it means |
 |---|---|
-| `no_credential` | No source gave a credential. It is also the code when `--config` is given and all four `AHD_` variables are set. |
-| `partial_source` | A profile, a config file or the `AHD_` variables lack one of the four keys. |
+| `no_credential` | No source holds any of the four values. |
+| `partial_source` | The source that the tool uses holds only some of the four values. It can be a profile, a config file, the environment variables or the `.env` file. |
+| `variable_forms_differ` | A name is set with and without `AHD_` in front, e.g., `AHD_SECRET` and `SECRET`, with different values. |
 | `profile_not_found` | The profile folder or its `config.json` file does not exist. |
-| `file_unreadable` | A profile or a config file does not exist, cannot be read, is not valid JSON or does not hold one JSON object. |
+| `file_unreadable` | The profile or the config file that the tool uses does not exist, cannot be read, is not valid JSON or does not hold one JSON object. |
 | `invalid_profile_name` | The profile name is not valid. A name holds only letters, digits, dots, dashes and underscores, starts with a letter or a digit, and has 64 characters or fewer. |
 | `profile_and_config_both_given` | A profile and `--config` were both given. With both options on the command line, the usage of the command follows the line. |
 

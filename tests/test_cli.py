@@ -874,16 +874,24 @@ def test_profile_and_config_options_together_are_a_wrong_option(tmp_path, cfg, c
     )
 
 
-def test_a_profile_variable_and_config_together_is_an_error(tmp_path, cfg, capsys, monkeypatch):
-    _profile("prod")
+def test_the_config_option_wins_over_the_profile_variable(tmp_path, cfg, capsys, monkeypatch):
+    """--config comes before AA_PROFILE in the lookup order, so the credential and the database
+    are those of --config, and the profile folder stays untouched."""
+    folder = _profile("prod")
     monkeypatch.setenv("AA_PROFILE", "prod")
-    argv = ["suites", "--config", str(cfg)]
-    code = main(argv, client_factory=lambda c, company_id=None: pytest.fail("signed in"))
-    assert code == 1
-    assert capsys.readouterr().err == (
-        "Error [profile_and_config_both_given]: Use a profile or --config, not both. The "
-        "profile 'prod' comes from the AA_PROFILE variable.\n"
+    monkeypatch.chdir(tmp_path)
+    fake = fake_for("rs1", events(3), custom_dims())
+    seen = []
+
+    def factory(creds, company_id=None):
+        seen.append(creds.source)
+        return fake
+
+    code = main(
+        _run_args("--config", str(cfg), "--out", str(tmp_path / "o")), client_factory=factory
     )
+    assert code == 0 and seen == [cfg.name]
+    assert not (folder / "ahd.duckdb").exists() and (tmp_path / "data" / "ahd.duckdb").exists()
 
 
 def test_db_flag_wins_over_profile(tmp_path, capsys):
@@ -1873,12 +1881,10 @@ def test_check_with_a_login_company_that_the_credential_cannot_see_is_a_usage_er
 @pytest.mark.parametrize(
     "argv", [["suites"], ["check"], ["check", "--format", "json"]], ids=" ".join
 )
-def test_a_company_name_that_two_companies_have_gives_a_warning_and_the_same_result(
-    cfg, capsys, monkeypatch, argv
-):
-    """--company with a name that more than one login company has uses the first, as before.
-    One warning on stderr says how many matched and which one was used. The output and the
-    exit code are those of the same run with the ID of that company."""
+def test_a_company_name_that_two_companies_have_is_a_usage_error(cfg, capsys, monkeypatch, argv):
+    """--company with a name that more than one login company has is an error in the option, as
+    rule L2.5 of the Adobe credentials standard asks. ahd check exits with the code of a usage
+    error and prints no JSON. The global company ID still chooses one."""
     twins = [{"globalCompanyId": c, "companyName": "Twin"} for c in ("co1", "co2")]
     discovery = {"imsOrgs": [{"imsOrgId": CONFIG["org_id"], "companies": twins}]}
 
@@ -1908,13 +1914,22 @@ def test_a_company_name_that_two_companies_have_gives_a_warning_and_the_same_res
     capsys.readouterr()
     by_id = main([*argv, "--config", str(cfg), "--company", "co1"])
     out_by_id, err_by_id = capsys.readouterr()
-    code = main([*argv, "--config", str(cfg), "--company", "twin"])
-    out, err = capsys.readouterr()
-    assert (code, out) == (by_id, out_by_id) and err_by_id == ""
-    assert err == (
-        "Warning: --company 'twin' matches 2 login companies. Using Twin (co1). "
-        "Give the global company ID to choose another.\n"
+    assert by_id == 0 and err_by_id == "" and "Signed in using" in out_by_id
+    message = (
+        "--company 'twin' matches 2 login companies: Twin (co1), Twin (co2). Give the global "
+        "company ID to choose one."
     )
+    if argv[0] == "check":
+        with pytest.raises(SystemExit) as stop:
+            main([*argv, "--config", str(cfg), "--company", "twin"])
+        assert stop.value.code == 2
+        out, err = capsys.readouterr()
+        assert out == "" or argv == ["check"]
+        assert err.endswith(f"error: {message}\n")
+    else:
+        assert main([*argv, "--config", str(cfg), "--company", "twin"]) == 1
+        out, err = capsys.readouterr()
+        assert out == "" and err == f"Error: {message}\n"
 
 
 def test_runs_shows_duration(tmp_path, cfg, capsys):
@@ -2275,25 +2290,17 @@ def _all_credential_variables(monkeypatch, value=None):
         monkeypatch.setenv(f"AHD_{k.upper()}", value or v)
 
 
-def test_config_option_and_every_credential_variable_is_an_error(
-    tmp_path, cfg, capsys, monkeypatch
-):
-    _all_credential_variables(monkeypatch)
-    db = tmp_path / "new" / "t.duckdb"
-    for argv in (
-        ["suites", "--config", str(cfg)],
-        _run_args("--config", str(cfg), "--db", str(db)),
-    ):
-        code = main(argv, client_factory=lambda c, company_id=None: pytest.fail("signed in"))
-        assert code == 1
-        err = capsys.readouterr().err
-        assert err == (
-            "Error [no_credential]: Use --config or the four variables AHD_ORG_ID, "
-            "AHD_CLIENT_ID, AHD_SECRET and AHD_SCOPES, not both. To use the file, unset the "
-            "variables.\n"
-        )
-        assert "sec-67890" not in err
-    assert not db.parent.exists()
+def test_the_config_option_wins_over_every_credential_variable(tmp_path, cfg, capsys, monkeypatch):
+    _all_credential_variables(monkeypatch, "from-env")
+    seen = []
+
+    def factory(creds, company_id=None):
+        seen.append(creds)
+        return fake_for("rs1", events(1), custom_dims())
+
+    assert main(["suites", "--config", str(cfg)], client_factory=factory) == 0
+    assert f"Signed in using {cfg.name}" in capsys.readouterr().out
+    assert seen[0].secret == CONFIG["secret"]
 
 
 def test_the_credential_variables_win_over_a_config_json_in_the_folder(

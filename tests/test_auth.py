@@ -109,15 +109,26 @@ def test_chosen_company():
     assert "Name co1 (co1), Name co2 (co2)" in text
 
 
-def test_a_company_name_that_more_than_one_company_has_gives_the_first_and_the_count():
+def test_a_company_name_that_more_than_one_company_has_is_an_option_error():
     twins = [{"globalCompanyId": c, "companyName": "Twin"} for c in ("co1", "co2")]
     other = {"globalCompanyId": "co3", "companyName": "Other"}
     s = Session(GOOD_TOKEN, orgs({"imsOrgId": "ORG1@AdobeOrg", "companies": [*twins, other]}))
-    # The first match is used, as before. Only the count of the matches is new.
-    result = sign_in(s, CREDS, "twin")
-    assert (result.company_id, result.company_name, result.matches) == ("co1", "Twin", 2)
-    assert sign_in(s, CREDS, "co2").matches == 1
-    assert sign_in(s, CREDS).matches == 1
+    with pytest.raises(OptionNameError) as e:
+        sign_in(s, CREDS, "twin")
+    assert str(e.value) == (
+        "--company 'twin' matches 2 login companies: Twin (co1), Twin (co2). Give the global "
+        "company ID to choose one."
+    )
+    assert sign_in(s, CREDS, "co2").company_id == "co2"
+    assert sign_in(s, CREDS).company_id == "co1"
+
+
+def test_a_global_company_id_wins_over_a_name_that_is_the_same_text():
+    named = {"globalCompanyId": "co1", "companyName": "co2"}
+    other = {"globalCompanyId": "co2", "companyName": "Other"}
+    s = Session(GOOD_TOKEN, orgs({"imsOrgId": "ORG1@AdobeOrg", "companies": [named, other]}))
+    assert sign_in(s, CREDS, "co2").company_id == "co2"
+    assert sign_in(s, CREDS, "CO2").company_id == "co2"
 
 
 def test_the_company_list_of_the_error_cannot_change_the_terminal():

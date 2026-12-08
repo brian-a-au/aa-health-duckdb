@@ -1,5 +1,6 @@
-"""ahd config, ahd check --format json, the plain variables, the .env file, the notices for
-0.2.0 and the warning for a credential file that others can read."""
+"""ahd config, ahd check --format json, the plain variables, the .env file, the lookup order
+of the Adobe credentials standard and the warning for a credential file that others can
+read."""
 
 import json
 import logging
@@ -94,47 +95,52 @@ def test_the_repr_of_a_credential_masks_the_client_id_and_leaves_out_the_secret(
 # ---- the plain variables and the .env file -----------------------------------
 
 
-def test_the_plain_variables_are_used_when_nothing_else_gives_a_credential(monkeypatch):
+def test_the_plain_variables_win_over_the_dotenv_file(monkeypatch):
     _set(monkeypatch, A)
     _dotenv(B)
     look = find(None)
     assert _values(look.credentials) == A and look.credentials.kind == "environment"
-    assert look.credentials.source == "environment variables ORG_ID, CLIENT_ID, SECRET and SCOPES"
-    assert look.notices == [] and [s.kind for s in look.sources] == ["environment"]
+    assert look.credentials.source == "environment variables"
+    assert [(s.kind, s.used, s.skipped) for s in look.sources] == [
+        ("environment", True, None),
+        ("dotenv", False, "lower_priority"),
+    ]
 
 
-def test_the_dotenv_file_is_used_after_the_plain_variables(monkeypatch):
+def test_the_dotenv_file_is_used_after_the_variables(monkeypatch):
     _dotenv(A)
     look = find(None)
     assert _values(look.credentials) == A
-    assert (look.credentials.source, look.credentials.kind) == (".env", "dotenv")
+    assert (look.credentials.source, look.credentials.kind) == ("the .env file", "dotenv")
     assert look.notices == []
-    assert load_credentials(None).source == ".env"
+    assert load_credentials(None).source == "the .env file"
 
 
 def test_a_partial_set_of_plain_variables_is_not_mixed_with_the_dotenv_file(monkeypatch):
     _set(monkeypatch, B, leave_out=("secret",))
     _dotenv(A)
     look = find(None)
-    assert _values(look.credentials) == A
-    assert _codes(look) == ["partial_source_skipped"] and "SECRET is not" in look.notices[0].text
+    assert look.credentials is None and look.error.code == "partial_source"
+    assert look.error.missing == ("secret",)
+    assert str(look.error) == (
+        "Missing credential keys in environment variables: SECRET (or AHD_SECRET)"
+    )
     [plain, dotenv] = look.sources
     assert (plain.kind, plain.skipped, plain.missing) == ("environment", "partial", ("secret",))
-    assert (dotenv.kind, dotenv.used) == ("dotenv", True)
+    assert (dotenv.kind, dotenv.used, dotenv.skipped) == ("dotenv", False, "lower_priority")
 
 
-def test_partial_plain_variables_and_a_partial_dotenv_file_give_no_credential(monkeypatch):
-    _set(monkeypatch, A, leave_out=("secret", "scopes"))
+def test_a_partial_dotenv_file_stops_the_lookup():
     _dotenv({"org_id": A["org_id"]})
+    _file("config.json", B)
     look = find(None)
-    assert look.credentials is None and look.error.code == "no_credential"
+    assert look.credentials is None and look.error.code == "partial_source"
     assert str(look.error) == (
-        f"{NO_CREDENTIAL} Of the variables ORG_ID, CLIENT_ID, SECRET and SCOPES, these are not "
-        "set: SECRET, SCOPES. The .env file in this folder lacks CLIENT_ID, SECRET, SCOPES."
+        "Missing credential keys in the .env file: CLIENT_ID, SECRET, SCOPES"
     )
     assert [(s.kind, s.skipped) for s in look.sources] == [
-        ("environment", "partial"),
         ("dotenv", "partial"),
+        ("default_config", "lower_priority"),
     ]
     assert A["org_id"] not in str(look.error)
 
@@ -215,73 +221,55 @@ def test_a_dotenv_file_does_not_reach_the_environment(monkeypatch):
     assert dict(os.environ) == before
 
 
-# ---- the notices for 0.2.0 ---------------------------------------------------
+# ---- the order of the standard -------------------------------------------------
 
 
-def test_plain_variables_beside_a_config_file_give_a_notice(monkeypatch):
+def test_the_plain_variables_win_over_a_config_file(monkeypatch):
     _file("config.json", A)
     _set(monkeypatch, B)
     look = find(None)
-    assert _values(look.credentials) == A and _codes(look) == ["plain_variables_not_used"]
-    assert "uses config.json" in look.notices[0].text and "0.2.0" in look.notices[0].text
-    assert B["secret"] not in look.notices[0].text
+    assert _values(look.credentials) == B and look.notices == []
+    assert [(s.kind, s.used) for s in look.sources] == [
+        ("environment", True),
+        ("default_config", False),
+    ]
 
 
-def test_some_plain_variables_beside_a_config_file_give_a_notice(monkeypatch):
+def test_some_variables_stop_the_lookup_and_the_config_file_is_listed(monkeypatch):
+    """Known fault 1 of the standard: the partial source is listed with what it lacks, beside
+    the problem partial_source, so that cases check-004 and partial-002 both pass."""
     _file("config.json", A)
-    _set(monkeypatch, B, leave_out=("secret", "scopes"))
+    _set(monkeypatch, B, "AHD_", leave_out=("secret", "scopes"))
     look = find(None)
-    assert _values(look.credentials) == A and _codes(look) == ["partial_source_skipped"]
-    assert "SECRET, SCOPES are not" in look.notices[0].text
+    assert look.error.code == "partial_source" and look.error.missing == ("secret", "scopes")
+    assert [(s.kind, s.skipped, s.missing) for s in look.sources] == [
+        ("environment", "partial", ("secret", "scopes")),
+        ("default_config", "lower_priority", ()),
+    ]
 
 
-def test_some_ahd_variables_over_a_config_file_give_a_notice(monkeypatch):
-    path = _file("given.json", B)
-    _set(monkeypatch, A, "AHD_", leave_out=("secret", "scopes"))
-    for look in (find(path), find(None)):
-        if look.error is None:
-            assert _codes(look) == ["mixed_sources"]
-            assert "AHD_ORG_ID, AHD_CLIENT_ID from the variables" in look.notices[0].text
-            assert [(s.kind, s.used) for s in look.sources] == [
-                ("environment", True),
-                ("flag_config", True),
-            ]
-    assert find(None).error.code == "partial_source"
-
-
-def test_the_fix_for_mixed_sources_with_the_config_option_is_to_unset_the_variables(
-    monkeypatch, capsys
-):
-    """docs/configuration.md gives these fixes for mixed_sources. With --config, all four
-    AHD_ variables stop the command, so the fix is to unset them. Without --config, all four
-    variables replace ./config.json."""
-    path = _file("given.json", B)
-    _set(monkeypatch, A, "AHD_", leave_out=("secret", "scopes"))
-    assert main(["config", "--config", str(path)]) == 0
-    out = capsys.readouterr().out
-    assert "Notice (mixed_sources)" in out and "AHD_ORG_ID, AHD_CLIENT_ID" in out
-    _set(monkeypatch, A, "AHD_")
-    assert main(["config", "--config", str(path)]) == 1
-    assert "Use --config or the four variables" in capsys.readouterr().out
-    _file("config.json", B)
-    look = find(None)
-    assert _values(look.credentials) == A and _codes(look) == []
-    for key in FIELDS:
-        monkeypatch.delenv(f"AHD_{key.upper()}")
-    look = find(path)
-    assert _values(look.credentials) == B and _codes(look) == []
-
-
-def test_the_config_option_gets_no_notice_for_the_plain_variables_or_dotenv(monkeypatch):
+def test_the_config_option_wins_over_the_variables_and_the_dotenv_file(monkeypatch):
     path = _file("given.json", A)
     _set(monkeypatch, B)
+    _set(monkeypatch, B, "AHD_", leave_out=("secret",))
     _dotenv(B)
     look = find(path)
     assert _values(look.credentials) == A and look.notices == []
-    assert [s.kind for s in look.sources] == ["flag_config", "environment"]
+    assert [(s.kind, s.used, s.skipped) for s in look.sources] == [
+        ("flag_config", True, None),
+        ("environment", False, "lower_priority"),
+        ("dotenv", False, "lower_priority"),
+    ]
 
 
-def test_a_profile_gets_no_notice(monkeypatch):
+def test_the_config_option_wins_over_the_profile_variable(monkeypatch):
+    _file(str(profile_dir("prod") / "config.json"), B)
+    monkeypatch.setenv("AA_PROFILE", "prod")
+    look = find(_file("given.json", A))
+    assert _values(look.credentials) == A and look.profile is None
+
+
+def test_a_profile_lists_the_sources_below_it(monkeypatch):
     _file(str(profile_dir("prod") / "config.json"), A)
     _set(monkeypatch, B)
     _set(monkeypatch, B, "AHD_", leave_out=("secret",))
@@ -290,53 +278,58 @@ def test_a_profile_gets_no_notice(monkeypatch):
     assert _values(look.credentials) == A and look.notices == [] and look.profile == "prod"
     assert [(s.kind, s.skipped) for s in look.sources] == [
         ("flag_profile", None),
-        ("environment", "partial"),
         ("environment", "lower_priority"),
-    ]
-
-
-def test_the_two_forms_of_the_variables_with_different_values_give_a_notice(monkeypatch):
-    _set(monkeypatch, A, "AHD_")
-    _set(monkeypatch, {**A, "secret": B["secret"]})
-    look = find(None)
-    assert _values(look.credentials) == A and _codes(look) == ["variable_forms_differ"]
-    assert "AHD_SECRET and SECRET are both set" in look.notices[0].text
-    assert A["secret"] not in look.notices[0].text and B["secret"] not in look.notices[0].text
-
-
-def test_the_two_forms_beside_a_config_file_give_one_notice_for_the_forms(monkeypatch):
-    _file("config.json", A)
-    monkeypatch.setenv("AHD_SCOPES", "openid")
-    _set(monkeypatch, B)
-    look = find(None)
-    assert look.credentials.scopes == "openid"
-    assert _codes(look) == ["mixed_sources", "variable_forms_differ"]
-
-
-def test_a_dotenv_file_beside_a_config_file_gives_a_notice_when_they_differ():
-    _file("config.json", A)
-    _dotenv(A)
-    assert find(None).notices == []
-    _dotenv(B)
-    look = find(None)
-    assert _values(look.credentials) == A and _codes(look) == ["dotenv_and_config_differ"]
-    assert [(s.kind, s.skipped) for s in look.sources] == [
-        ("default_config", None),
         ("dotenv", "lower_priority"),
     ]
 
 
-def test_a_partial_dotenv_file_beside_a_config_file_gives_a_notice():
-    _file("config.json", A)
-    _dotenv({"org_id": B["org_id"], "client_id": B["client_id"], "scopes": B["scopes"]})
+def test_the_two_forms_of_the_variables_with_different_values_stop_the_lookup(monkeypatch):
+    _set(monkeypatch, A, "AHD_")
+    _set(monkeypatch, {**A, "secret": B["secret"]})
     look = find(None)
-    assert _values(look.credentials) == A and _codes(look) == ["partial_source_skipped"]
-    assert "SECRET is not in it" in look.notices[0].text
+    assert look.credentials is None and look.error.code == "variable_forms_differ"
+    assert str(look.error) == (
+        "AHD_SECRET and SECRET are both set, with different values. Unset one form of each, or "
+        "give both the same value."
+    )
+    assert [(s.kind, s.used) for s in look.sources] == [("environment", False)]
+
+
+def test_the_two_forms_with_the_same_values_give_the_credential(monkeypatch):
+    _set(monkeypatch, A, "AHD_")
+    _set(monkeypatch, A)
+    look = find(None)
+    assert _values(look.credentials) == A and look.error is None
+
+
+def test_the_two_forms_below_the_source_used_do_not_stop_the_lookup(monkeypatch):
+    _file(str(profile_dir("prod") / "config.json"), A)
+    _set(monkeypatch, A, "AHD_")
+    _set(monkeypatch, B)
+    assert _values(find(None, "prod").credentials) == A
+
+
+def test_a_dotenv_file_wins_over_a_config_file():
+    _file("config.json", A)
+    _dotenv(B)
+    look = find(None)
+    assert _values(look.credentials) == B and look.notices == []
+    assert [(s.kind, s.skipped) for s in look.sources] == [
+        ("dotenv", None),
+        ("default_config", "lower_priority"),
+    ]
+
+
+def test_a_config_file_below_the_source_used_that_cannot_be_read_is_not_listed():
+    Path("config.json").write_text("{", encoding="utf-8")
+    _dotenv(A)
+    look = find(None)
+    assert _values(look.credentials) == A
+    assert [s.kind for s in look.sources] == ["dotenv"]
 
 
 def test_an_error_has_no_notice(monkeypatch):
     _file("config.json", {k: v for k, v in A.items() if k != "secret"})
-    _set(monkeypatch, B)
     look = find(None)
     assert look.error.code == "partial_source" and look.error.missing == ("secret",)
     assert look.notices == [] and look.credentials is None
@@ -380,7 +373,7 @@ def test_one_warning_names_every_credential_file_that_others_can_read():
     look = find(None)
     [warning] = look.warnings
     assert warning.code == "file_readable_by_others"
-    assert "config.json and .env" in warning.text and "chmod 600 config.json" in warning.text
+    assert ".env and config.json" in warning.text and "chmod 600 .env" in warning.text
     Path("config.json").chmod(0o600)
     Path(".env").chmod(0o600)
     assert find(None).warnings == []
@@ -420,21 +413,17 @@ def test_config_prints_the_credential_without_the_secret(capsys):
     ]
 
 
-def test_config_lists_the_sources_that_were_not_used_and_the_notices(monkeypatch, capsys):
+def test_config_lists_the_sources_that_were_not_used(monkeypatch, capsys):
     _file("config.json", A)
-    _set(monkeypatch, B, leave_out=("secret",))
     _dotenv(B)
+    _set(monkeypatch, B)
     code = main(["config"])
     out, err = capsys.readouterr()
     assert code == 0 and err == ""
-    assert "Source: config.json\n" in out and "Sources that were not used:\n" in out
-    assert (
-        "  environment variables ORG_ID, CLIENT_ID, SECRET and SCOPES: it lacks secret. "
-        "It holds org_id, client_id, scopes.\n"
-    ) in out
+    assert "Source: environment variables\n" in out and "Sources that were not used:\n" in out
     assert f"  .env ({Path('.env').absolute()}): another source is used first." in out
-    assert "Notice (partial_source_skipped): " in out
-    assert "Notice (dotenv_and_config_differ): " in out
+    assert f"  config.json ({Path('config.json').absolute()}): another source is used first." in out
+    assert "Notice" not in out
     assert B["secret"] not in out and A["secret"] not in out
 
 
@@ -476,7 +465,9 @@ def test_config_reports_a_file_that_cannot_be_used_as_file_unreadable(
     if text is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-    _set(monkeypatch, B)
+    if where != "default":
+        # A config file in the folder is the last source, so no variable is set for it.
+        _set(monkeypatch, B)
     options = {"option": ["--config", str(path)], "default": [], "profile": ["--profile", "prod"]}
     code = main(["config", "--format", "json", *options[where]])
     report = json.loads(capsys.readouterr().out)
@@ -509,29 +500,23 @@ def test_config_shows_what_a_partial_file_holds(capsys):
     assert (source["used"], source["skipped"], source["missing"]) == (False, "partial", ["secret"])
 
 
-@pytest.mark.parametrize("variable", [False, True], ids=["option", "AA_PROFILE"])
-def test_config_reports_a_profile_with_a_config_option_as_a_problem(monkeypatch, capsys, variable):
+def test_config_reports_a_profile_with_a_config_option_as_a_problem(capsys):
     path = _file("given.json", A)
-    options = ["--config", str(path)]
-    if variable:
-        monkeypatch.setenv("AA_PROFILE", "prod")
-    else:
-        options += ["--profile", "prod"]
-    code = main(["config", "--format", "json", *options])
+    code = main(["config", "--format", "json", "--config", str(path), "--profile", "prod"])
     report = json.loads(capsys.readouterr().out)
     assert code == 1 and report["profile"] == "prod"
     [problem] = report["problems"]
     assert problem["code"] == "profile_and_config_both_given"
-    assert ("AA_PROFILE variable" if variable else "--profile") in problem["message"]
+    assert "--profile" in problem["message"]
 
 
-def test_config_reports_a_config_option_with_all_four_variables_as_a_problem(monkeypatch, capsys):
+def test_config_lists_the_variables_below_a_config_option(monkeypatch, capsys):
     path = _file("given.json", A)
     _set(monkeypatch, B, "AHD_")
     code = main(["config", "--config", str(path)])
     out = capsys.readouterr().out
-    assert code == 1 and "Problem (no_credential): Use --config or the four variables" in out
-    assert "AHD_ environment variables: another source is used first" in out
+    assert code == 0 and "Source: given.json\n" in out
+    assert "  environment variables: another source is used first." in out
 
 
 @not_windows
@@ -547,27 +532,26 @@ def test_config_prints_the_warning_for_a_file_that_others_can_read(capsys):
 
 
 @not_windows
-def test_a_command_prints_the_warning_and_the_notices_once_on_stderr(monkeypatch, capsys):
+def test_a_command_prints_the_warning_once_on_stderr(monkeypatch, capsys):
     _file("config.json", A, 0o644)
-    _set(monkeypatch, B)
     code = main(["suites"], client_factory=lambda creds: _suites("one", "two"))
     out, err = capsys.readouterr()
     assert code == 0
     assert out.splitlines()[0] == "Signed in using config.json"
-    assert "Warning" not in out and "Notice" not in out
-    warning, notice = err.splitlines()
+    assert "Warning" not in out
+    [warning] = err.splitlines()
     assert warning.startswith("Warning (file_readable_by_others): Other users of this computer")
-    assert notice.startswith("Notice [plain_variables_not_used]: The variables ORG_ID")
-    assert A["secret"] not in err and B["secret"] not in err
+    assert A["secret"] not in err
 
 
-def test_a_command_uses_the_plain_variables_when_nothing_else_is_set(monkeypatch, capsys):
+def test_a_command_uses_the_plain_variables(monkeypatch, capsys):
     _set(monkeypatch, A)
+    _file("config.json", B)
     seen = []
     code = main(["suites"], client_factory=lambda creds: seen.append(creds) or _suites("one"))
     out, err = capsys.readouterr()
     assert code == 0 and err == "" and _values(seen[0]) == A
-    assert "Signed in using environment variables ORG_ID, CLIENT_ID, SECRET and SCOPES\n" in out
+    assert "Signed in using environment variables\n" in out
 
 
 # ---- ahd check --format json -------------------------------------------------
@@ -931,14 +915,12 @@ def test_check_as_json_stops_without_json_when_there_is_no_credential(capsys):
 
 
 @not_windows
-def test_check_as_json_keeps_the_notices_out_of_the_json(monkeypatch, capsys):
+def test_check_as_json_keeps_the_warning_out_of_the_json(monkeypatch, capsys):
     _file("config.json", A, 0o644)
-    _set(monkeypatch, B)
     code, report, err = _check(capsys, lambda creds: _suites("one"))
     assert code == 0 and report["ok"] is True
     assert [line.split(":")[0] for line in err.splitlines()] == [
         "Warning (file_readable_by_others)",
-        "Notice [plain_variables_not_used]",
     ]
 
 
@@ -1017,18 +999,28 @@ def test_check_names_the_status_of_a_sign_in_failure_that_the_tool_has_no_name_f
     )
 
 
-def test_a_partial_file_with_some_variables_lists_what_the_file_itself_lacks(monkeypatch, capsys):
+def test_a_partial_config_file_lists_what_it_lacks(capsys):
     _file("config.json", {"org_id": A["org_id"]})
-    _set(monkeypatch, A, "AHD_", leave_out=("org_id", "scopes"))
     look = find(None)
-    by_kind = {s.kind: s for s in look.sources}
-    assert by_kind["default_config"].skipped == "partial"
-    assert by_kind["default_config"].missing == ("client_id", "secret", "scopes")
-    assert by_kind["environment"].missing == ("org_id", "scopes")
-    assert look.error is not None and look.error.missing == ("scopes",)
+    [source] = look.sources
+    assert (source.kind, source.skipped) == ("default_config", "partial")
+    assert source.missing == ("client_id", "secret", "scopes")
+    assert look.error is not None and look.error.missing == ("client_id", "secret", "scopes")
     assert main(["config"]) == 1
     out = capsys.readouterr().out
     assert "it lacks client_id, secret, scopes. It holds org_id." in out
+
+
+def test_config_says_that_the_lookup_stopped_before_a_lower_source(monkeypatch, capsys):
+    _file("config.json", A)
+    _set(monkeypatch, {"secret": B["secret"]})
+    assert main(["config"]) == 1
+    out = capsys.readouterr().out
+    assert "  environment variables: it lacks org_id, client_id, scopes. It holds secret.\n" in out
+    assert (
+        f"  config.json ({Path('config.json').absolute()}): the lookup stopped at a source "
+        "before it. It holds org_id, client_id, secret, scopes.\n"
+    ) in out
 
 
 def test_a_profile_file_that_goes_away_before_it_is_read_is_not_found(monkeypatch):
