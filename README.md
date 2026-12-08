@@ -12,7 +12,7 @@
 
 [![Slideshow of the report: summary tiles, a calendar of alerts by day, trend charts with expected ranges, component tables, alerts, browser breakdowns, and light and dark mode](https://raw.githubusercontent.com/brian-a-au/aa-health-duckdb/main/docs/showcase.gif)](https://github.com/brian-a-au/aa-health-duckdb/blob/main/docs/showcase.png)
 
-32-second loop of real report excerpts, made from synthetic data. Click the animation for a still image.
+32-second loop of real report excerpts, made from synthetic data. Click the animation for a still image. To try the whole report in your browser, open the [example report](https://brian-a-au.github.io/aa-health-duckdb/). It is the page of the latest release, filled with the same synthetic data.
 
 aa-health-duckdb checks the health of an Adobe Analytics report suite. For every custom event, eVar and prop, it shows yesterday's value, its weekday average, and whether Adobe's anomaly detection flagged it. The weekday average is the average of the same weekday in the 12 weeks before, e.g., the 12 Mondays before a Monday. It also finds large drops and large spikes against the weekday average. It finds values that dropped to zero, and it lists components that never collected data apart.
 

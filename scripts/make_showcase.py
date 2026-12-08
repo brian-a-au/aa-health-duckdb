@@ -193,7 +193,11 @@ def series(rng: random.Random, cid: str, base: float) -> list[DailyValue]:
     return out
 
 
-def build_store(path: Path) -> tuple[Store, int]:
+def build_store(
+    path: Path, name: str = "Example Retail", version: str = "0.1.0"
+) -> tuple[Store, int]:
+    """A database with the synthetic runs. name is the name of the report suite, and version
+    the version of ahd that each run records."""
     rng = random.Random(7)
     store = Store.open(path)
     comps = components()
@@ -205,14 +209,14 @@ def build_store(path: Path) -> tuple[Store, int]:
         DailyValue("individual/1", v.day, v.value, v.expected, v.upper, v.lower, v.anomaly)
         for v in series(rng, "variables/page", 310000)
     ]
-    add_earlier_runs(store, comps, values)
+    add_earlier_runs(store, comps, values, name, version)
     rid = store.create_run(
         "example.prod",
-        "Example Retail",
+        name,
         None,
         TODAY,
         "US/Pacific",
-        "0.1.0",
+        version,
     )
     store.add_pair(rid, "variables/page", "metrics/occurrences", "Page", "Occurrences", "int")
     store.add_components(rid, comps)
@@ -246,14 +250,20 @@ def build_store(path: Path) -> tuple[Store, int]:
     return store, rid
 
 
-def add_earlier_runs(store: Store, comps: list[Component], values: list[DailyValue]) -> None:
+def add_earlier_runs(
+    store: Store,
+    comps: list[Component],
+    values: list[DailyValue],
+    name: str = "Example Retail",
+    version: str = "0.1.0",
+) -> None:
     """Daily runs for the 6 run dates before TODAY, from the same daily values.
 
     They come first, so the main run is run 7, and the Earlier runs table has something to show.
     """
     for back in range(6, 0, -1):
         today = TODAY - timedelta(days=back)
-        rid = store.create_run("example.prod", "Example Retail", None, today, "US/Pacific", "0.1.0")
+        rid = store.create_run("example.prod", name, None, today, "US/Pacific", version)
         store.add_components(rid, comps)
         start, end = today - timedelta(days=91), today - timedelta(days=1)
         store.add_daily_values(
