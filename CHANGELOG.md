@@ -2,6 +2,12 @@
 
 This file lists the changes in each release. The version numbers follow [Semantic Versioning](https://semver.org/). Until 1.0.0, a minor release, e.g., 0.2.0, may change the database layout or the command options. A patch release holds fixes and additions that break nothing. The tool then asks you to start a new database file, and this file says so.
 
+## Unreleased
+
+**For contributors**
+
+- The workflow that turned on auto-merge for Dependabot pull requests with minor or patch updates is gone, because it merged them with no review. Every Dependabot pull request now waits for the maintainer to merge it.
+
 ## 0.2.1 (2026-12-08)
 
 This release adds an example report on GitHub Pages. The tool, the database layout (version 7) and the views (version 9) stay as they are in 0.2.0.
