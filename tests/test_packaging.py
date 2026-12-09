@@ -62,14 +62,17 @@ def test_codeql_scans_python_javascript_and_the_workflows():
     assert "queries: security-and-quality" in workflow and "security-events: write" in workflow
 
 
-def test_dependabot_auto_merge_is_only_for_minor_and_patch_updates():
-    workflow = (ROOT / ".github" / "workflows" / "dependabot-auto-merge.yml").read_text(
-        encoding="utf-8"
-    )
-    assert "github.event.pull_request.user.login == 'dependabot[bot]'" in workflow
-    assert "version-update:semver-minor" in workflow and "version-update:semver-patch" in workflow
-    assert "semver-major" not in workflow
-    assert 'gh pr merge --auto --squash "$PR_URL"' in workflow
+def test_no_workflow_merges_a_dependabot_update_by_itself():
+    # A later reviewed workflow_run workflow will merge through a shared script, not through
+    # `gh pr merge` in its YAML. The pull request that adds it must replace this test with
+    # checks of that workflow.
+    folder = ROOT / ".github" / "workflows"
+    paths = sorted([*folder.glob("*.yml"), *folder.glob("*.yaml")])
+    assert paths, "no workflow file found"
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        for banned in ("gh pr merge", "--auto", "enablePullRequestAutoMerge"):
+            assert banned not in text, f"{path.name} holds {banned}"
 
 
 def test_the_release_workflow_checks_the_package_data_of_the_wheel():

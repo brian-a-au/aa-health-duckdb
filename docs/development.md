@@ -64,7 +64,7 @@ Dependabot keeps the dependencies up to date. `.github/dependabot.yml` sets it u
 - The minor and patch updates of each kind come in one pull request. Each major update comes in its own pull request.
 - It also opens a pull request soon after GitHub learns of a security problem in a dependency. Its alerts are under Security, Dependabot on GitHub.
 
-These pull requests run the same checks as any other. `.github/workflows/dependabot-auto-merge.yml` turns on auto-merge for a pull request that holds only minor or patch updates. GitHub then squashes it into one commit on `main` once every required check passes. Review each major update yourself and squash it when its checks pass.
+These pull requests run the same checks as any other. No workflow merges them. Review each one yourself, and squash it into one commit on `main` when its checks pass.
 
 ## Check a change against Adobe
 
