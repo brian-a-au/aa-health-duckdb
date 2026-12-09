@@ -463,8 +463,40 @@ def test_the_build_job_installs_no_development_package_and_builds_last():
     """The job that makes the files that PyPI gets installs only the build backend."""
     jobs = _jobs(RELEASE.read_text(encoding="utf-8"))
     build = jobs["build"]
-    for word in ("--dev", "--all-extras", "--extra", "uvx", "uv run"):
+    for word in (
+        "--dev",
+        "--all-extras",
+        "--extra",
+        "--group",
+        "--all-groups",
+        "--with",
+        "uvx",
+        "uv run",
+        "uv pip",
+        "uv tool run",
+        "pip install",
+    ):
         assert word not in build, word
+    # The build job has exactly these steps, and runs only these uv commands.
+    assert list(_steps(build)) == [
+        "Install uv",
+        "Set up Python",
+        "Install the build backend",
+        "Write the release notes",
+        "Build the wheel and the source package",
+        "Write SHA256SUMS",
+        "Keep the checked files",
+    ]
+    commands = [
+        line.strip().removeprefix("run: ")
+        for line in build.splitlines()
+        if re.match(r"(run: )?uv\s", line.strip())
+    ]
+    assert commands == [
+        "uv python install 3.14",
+        "uv sync --locked --only-group build --no-install-project",
+        "uv build --no-build-isolation --out-dir dist/packages",
+    ]
     text = RELEASE.read_text(encoding="utf-8")
     assert "uvx" not in text
     assert len(re.findall(r"^          version: \d+\.\d+\.\d+$", text, re.MULTILINE)) == 3
@@ -512,10 +544,23 @@ def test_the_upload_jobs_need_build_and_check_every_file_against_the_sums():
         assert "find dist/packages -mindepth 1 -printf '%P\\n' | LC_ALL=C sort" in step
         assert 'if [ "$actual" != "$expected" ]; then' in step
         assert step.index('!= "$SUMS_SHA256" ]') < step.index("sha256sum -c")
+        # Each failing check prints an error and ends the step.
+        assert "set -euo pipefail\n" in step, name
+        for condition in (
+            'if [ -z "$SUMS_SHA256" ]; then',
+            'if [ "$(sha256sum dist/SHA256SUMS | cut -d \' \' -f 1)" != "$SUMS_SHA256" ]; then',
+            'if [ "$actual" != "$expected" ]; then',
+        ):
+            assert _fails(step, condition), (name, condition)
     notes = _steps(jobs["github-release"])["Check the SHA-256 sums"]
     assert "notes_sha256: ${{ steps.sums.outputs.notes_sha256 }}" in jobs["build"]
     assert "NOTES_SHA256: ${{ needs.build.outputs.notes_sha256 }}" in notes
     assert '[ -z "$NOTES_SHA256" ]' in notes and "sha256sum dist/NOTES.md" in notes
+    assert _fails(
+        notes,
+        'if [ -z "$NOTES_SHA256" ] || '
+        '[ "$(sha256sum dist/NOTES.md | cut -d \' \' -f 1)" != "$NOTES_SHA256" ]; then',
+    )
 
 
 def test_the_jobs_that_run_development_packages_can_only_read_the_contents():
