@@ -489,7 +489,8 @@ def test_the_upload_jobs_check_the_hash_of_the_sums_file_from_the_build_job():
         re.MULTILINE,
     )
     sums = _steps(jobs["build"])["Write SHA256SUMS"]
-    assert "id: sums" in sums and 'echo "sums_sha256=$(sha256sum dist/SHA256SUMS' in sums
+    assert "id: sums" in sums and 'digest="$(sha256sum dist/SHA256SUMS' in sums
+    assert 'echo "sums_sha256=$digest" >> "$GITHUB_OUTPUT"' in sums
     for name in ("publish", "github-release"):
         job = _steps(jobs[name])
         assert re.search(r"^    needs: \[build, .+\]$", jobs[name], re.MULTILINE), name
@@ -497,3 +498,24 @@ def test_the_upload_jobs_check_the_hash_of_the_sums_file_from_the_build_job():
         assert "SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}" in step, name
         assert '"$(sha256sum dist/SHA256SUMS | cut -d \' \' -f 1)" != "$SUMS_SHA256"' in step
         assert step.index('SUMS_SHA256" ]') < step.index("sha256sum -c")
+
+
+def test_the_upload_jobs_need_build_and_check_every_file_against_the_sums():
+    jobs = _jobs(RELEASE.read_text(encoding="utf-8"))
+    for name in ("publish", "github-release"):
+        assert re.search(r"^    needs: \[(build, .+|.+, build)\]$", jobs[name], re.MULTILINE), name
+        step = _steps(jobs[name])["Check the SHA-256 sums"]
+        # An empty hash fails, and a file that SHA256SUMS does not list fails.
+        assert '[ -z "$SUMS_SHA256" ]' in step, name
+        assert (
+            "diff <(ls dist/packages) <(sed 's/^[0-9a-f]* [ *]//' dist/SHA256SUMS | sort)" in step
+        )
+
+
+def test_the_jobs_that_run_development_packages_can_only_read_the_contents():
+    jobs = _jobs(RELEASE.read_text(encoding="utf-8"))
+    for name in ("checks", "check-dist", "build"):
+        assert re.search(r"^    permissions:\n      contents: read\n", jobs[name], re.MULTILINE), (
+            name
+        )
+        assert not re.search(r"^      (id-token|actions|contents): write", jobs[name], re.MULTILINE)

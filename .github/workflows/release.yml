@@ -201,7 +201,9 @@ jobs:
         run: |
           set -euo pipefail
           cd dist/packages && sha256sum -- *.whl *.tar.gz > ../SHA256SUMS
-          cd ../.. && echo "sums_sha256=$(sha256sum dist/SHA256SUMS | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          cd ../..
+          digest="$(sha256sum dist/SHA256SUMS | cut -d ' ' -f 1)"
+          echo "sums_sha256=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Keep the checked files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -264,6 +266,9 @@ jobs:
           print("README links are absolute")
           PYTHON
 
+      - name: Set up Python
+        run: uv python install 3.14
+
       # Installs the built wheel in a new environment, as a user would, and runs the command.
       # check_wheel.py makes a database, lists its run, prints its alerts and writes its report
       # with the installed ahd. So the views, the template and the page files must be in the
@@ -308,10 +313,16 @@ jobs:
           SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}
         run: |
           set -euo pipefail
+          if [ -z "$SUMS_SHA256" ]; then
+            echo "::error::The build job gave no hash for SHA256SUMS."
+            exit 1
+          fi
           if [ "$(sha256sum dist/SHA256SUMS | cut -d ' ' -f 1)" != "$SUMS_SHA256" ]; then
             echo "::error::SHA256SUMS is not the file that the build job wrote."
             exit 1
           fi
+          # Every file that goes out must be one that SHA256SUMS lists.
+          diff <(ls dist/packages) <(sed 's/^[0-9a-f]* [ *]//' dist/SHA256SUMS | sort)
           cd dist/packages && sha256sum -c ../SHA256SUMS
 
       # Pinned by commit because this job can publish.
@@ -340,10 +351,16 @@ jobs:
           SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}
         run: |
           set -euo pipefail
+          if [ -z "$SUMS_SHA256" ]; then
+            echo "::error::The build job gave no hash for SHA256SUMS."
+            exit 1
+          fi
           if [ "$(sha256sum dist/SHA256SUMS | cut -d ' ' -f 1)" != "$SUMS_SHA256" ]; then
             echo "::error::SHA256SUMS is not the file that the build job wrote."
             exit 1
           fi
+          # Every file that goes out must be one that SHA256SUMS lists.
+          diff <(ls dist/packages) <(sed 's/^[0-9a-f]* [ *]//' dist/SHA256SUMS | sort)
           cd dist/packages && sha256sum -c ../SHA256SUMS
 
       - name: Create the GitHub release
