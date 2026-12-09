@@ -75,6 +75,9 @@ exclude = [
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+# scripts/dependabot_review.py is a copy of the shared script in bau-claude-skills.
+# sync_dependabot.py --check guards it, so ruff neither lints nor reformats it.
+extend-exclude = ["scripts/dependabot_review.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

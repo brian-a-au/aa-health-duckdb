@@ -2,6 +2,8 @@
 
 import ast
 import fnmatch
+import hashlib
+import json
 import re
 import subprocess
 import sys
@@ -62,17 +64,84 @@ def test_codeql_scans_python_javascript_and_the_workflows():
     assert "queries: security-and-quality" in workflow and "security-events: write" in workflow
 
 
-def test_no_workflow_merges_a_dependabot_update_by_itself():
-    # A later reviewed workflow_run workflow will merge through a shared script, not through
-    # `gh pr merge` in its YAML. The pull request that adds it must replace this test with
-    # checks of that workflow.
+def _workflows():
     folder = ROOT / ".github" / "workflows"
     paths = sorted([*folder.glob("*.yml"), *folder.glob("*.yaml")])
     assert paths, "no workflow file found"
-    for path in paths:
-        text = path.read_text(encoding="utf-8")
+    return {path.name: path.read_text(encoding="utf-8") for path in paths}
+
+
+def test_review_script_matches_the_standard():
+    # The script is a copy of the shared one in bau-claude-skills. SOURCE.json records its hash.
+    record = json.loads((ROOT / "scripts" / "dependabot_review.SOURCE.json").read_text("utf-8"))
+    script = (ROOT / "scripts" / "dependabot_review.py").read_bytes()
+    assert hashlib.sha256(script).hexdigest() == record["sha256"]
+
+
+def test_only_the_reviewed_workflow_merges_a_dependabot_update():
+    # The shared script merges, and only the auto-merge workflow passes --apply to it.
+    # No workflow uses gh pr merge, --auto or enablePullRequestAutoMerge.
+    for name, text in _workflows().items():
         for banned in ("gh pr merge", "--auto", "enablePullRequestAutoMerge"):
-            assert banned not in text, f"{path.name} holds {banned}"
+            assert banned not in text, f"{name} holds {banned}"
+        assert ("--apply" in text) == (name == "dependabot-auto-merge.yml"), name
+
+
+def test_the_auto_merge_workflow_runs_the_script_from_main_and_not_on_pull_request():
+    text = _workflows()["dependabot-auto-merge.yml"]
+    on_block = text.split("\npermissions:")[0]
+    assert "workflow_run:" in on_block and "pull_request:" not in on_block
+    assert "pull_request_target" not in text
+    assert "ref: main" in text and "persist-credentials: false" in text
+    assert "scripts/dependabot_review.py" in text
+    assert "github.event.pull_request.head" not in text
+    # The concurrency is on the job, so a run for another workflow cannot cancel a waiting merge.
+    assert text.index("concurrency:") > text.index("review-and-merge:")
+
+
+def test_the_policy_workflow_reads_the_script_from_the_base_and_never_merges():
+    text = _workflows()["dependabot-policy.yml"]
+    assert "ref: ${{ github.event.pull_request.base.sha }}" in text
+    assert "APPROVE" not in text and "pull-requests: write" not in text
+
+
+def test_both_workflows_pass_the_same_trusted_tools_and_required_checks():
+    def arguments(text, flag):
+        return re.findall(rf'--{flag} "([^"]+)"', text)
+
+    policy = _workflows()["dependabot-policy.yml"]
+    merge = _workflows()["dependabot-auto-merge.yml"]
+    for flag in ("trusted", "required-check", "package"):
+        assert arguments(policy, flag) == arguments(merge, flag) != [], flag
+
+
+def test_the_dependabot_config_follows_the_standard():
+    text = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    assert text.count("default-days: 4") == 1 and text.count("default-days: 7") == 1
+    assert "day: monday" in text and "day: wednesday" in text
+    assert text.index("dev-minor-and-patch") < text.index("runtime-minor-and-patch")
+    trusted = ["ruff", "pytest", "pytest-cov", "pytest-xdist", "mypy"]
+    config = yaml_free_group(text, "dev-minor-and-patch")
+    assert config == trusted
+    for name in ("dependabot-policy.yml", "dependabot-auto-merge.yml"):
+        assert re.findall(r'--trusted "([^"]+)"', _workflows()[name]) == trusted
+        assert re.findall(r'--package "([^"]+)"', _workflows()[name]) == [PROJECT["name"]]
+
+
+def yaml_free_group(text, group):
+    # The names under `patterns:` of one group, read without a YAML parser.
+    block = text.split(f"      {group}:\n", 1)[1].split("update-types:", 1)[0]
+    return re.findall(r"^          - (\S+)$", block, re.MULTILINE)
+
+
+def test_the_auto_merge_workflow_waits_for_every_workflow_that_makes_a_required_check():
+    names = {
+        re.search(r"^name: (.+)$", text, re.MULTILINE).group(1) for text in _workflows().values()
+    }
+    merge = _workflows()["dependabot-auto-merge.yml"]
+    listed = re.search(r"workflows: \[(.+)\]", merge).group(1).split(", ")
+    assert set(listed) <= names
+    assert {"dependabot-policy", "dependency-review", "lint", "tests", "codeql"} <= set(listed)
 
 
 def test_the_release_workflow_checks_the_package_data_of_the_wheel():
