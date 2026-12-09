@@ -146,7 +146,9 @@ GATES = {
         ),
         'grep -q "^## $PKG_VERSION "',
     ),
-    "Build the wheel and the source package": ("uv build --out-dir dist/packages",),
+    "Build the wheel and the source package": (
+        "uv build --no-build-isolation --out-dir dist/packages",
+    ),
     "Install the wheel and run ahd": (
         'uv venv --python 3.14 "$RUNNER_TEMP/try"\n',
         'uv pip install --python "$RUNNER_TEMP/try" dist/packages/*.whl\n',
@@ -207,8 +209,15 @@ def _assigned(tree: ast.Module) -> dict[str, list[str]]:
 def test_the_upload_needs_every_gate_and_runs_only_when_they_pass():
     """The signed tag publishes with no approval, so the workflow itself holds every gate."""
     jobs = _jobs(RELEASE.read_text(encoding="utf-8"))
-    assert list(jobs) == ["build", "publish", "github-release", "verify"]
-    build = _steps(jobs["build"])
+    assert list(jobs) == ["checks", "build", "check-dist", "publish", "github-release", "verify"]
+    # The gates are steps of the checks, build and check-dist jobs. The upload needs all three.
+    build = {
+        **_steps(jobs["checks"]),
+        **_steps(jobs["build"]),
+        **_steps(jobs["check-dist"]),
+    }
+    assert re.search(r"^    needs: checks$", jobs["build"], re.MULTILINE)
+    assert re.search(r"^    needs: build$", jobs["check-dist"], re.MULTILINE)
     for name, commands in GATES.items():
         for command in commands:
             assert command in build[name], (name, command)
@@ -221,9 +230,9 @@ def test_the_upload_needs_every_gate_and_runs_only_when_they_pass():
     for name in GATES:
         step_if = re.findall(r"^        if: (.+)$", build[name], re.MULTILINE)
         assert step_if in ([], ["github.event_name == 'push'"]), name
-    assert "fetch-depth: 0" in jobs["build"]
+    assert "fetch-depth: 0" in jobs["checks"]
     publish = jobs["publish"]
-    assert re.search(r"^    needs: build$", publish, re.MULTILINE)
+    assert re.search(r"^    needs: \[build, check-dist\]$", publish, re.MULTILINE)
     assert re.search(r"^    if: github.event_name == 'push'$", publish, re.MULTILINE)
     assert re.search(r"^    environment: pypi$", publish, re.MULTILINE)
     # The upload checks that it has the files that build checked.
@@ -233,21 +242,21 @@ def test_the_upload_needs_every_gate_and_runs_only_when_they_pass():
         "Upload to PyPI",
     ]
     sums = _steps(publish)["Check the SHA-256 sums"]
-    assert "run: cd dist/packages && sha256sum -c ../SHA256SUMS\n" in sums
+    assert "cd dist/packages && sha256sum -c ../SHA256SUMS\n" in sums
     # No condition such as always() lets a job run after a failed or skipped gate.
     for job in jobs.values():
         assert "always()" not in job and "failure()" not in job and "cancelled()" not in job
 
 
 def test_the_installed_wheel_must_have_the_version_of_the_package():
-    install = _steps(_jobs(RELEASE.read_text(encoding="utf-8"))["build"])[
+    install = _steps(_jobs(RELEASE.read_text(encoding="utf-8"))["check-dist"])[
         "Install the wheel and run ahd"
     ]
     lines = [line.strip() for line in install.splitlines()]
     # WANT is the version in pyproject.toml. GOT is the version of the installed package, read
     # with the python of the new environment, not with the python of the project.
     assert (
-        "WANT=\"$(uv run --locked python -c 'import tomllib; print(tomllib.load(open("
+        "WANT=\"$(python3 -c 'import tomllib; print(tomllib.load(open("
         '"pyproject.toml", "rb"))["project"]["version"])\')"'
     ) in lines
     assert (
@@ -269,7 +278,7 @@ def test_the_installed_wheel_must_have_the_version_of_the_package():
 
 def test_the_github_release_and_the_checks_after_the_upload_follow_the_upload():
     jobs = _jobs(RELEASE.read_text(encoding="utf-8"))
-    assert re.search(r"^    needs: publish$", jobs["github-release"], re.MULTILINE)
+    assert re.search(r"^    needs: \[build, publish\]$", jobs["github-release"], re.MULTILINE)
     verify = jobs["verify"]
     assert re.search(r"^    needs: \[publish, github-release\]$", verify, re.MULTILINE)
     assert re.search(r"^    permissions:\n      contents: read$", verify, re.MULTILINE)
@@ -329,13 +338,11 @@ def test_the_signed_tag_gate_cannot_be_left_out_or_skipped():
     text = RELEASE.read_text(encoding="utf-8")
     # A step that is commented out is not a step, so no line may hide one.
     assert not re.search(r"^\s*#.*(- name:|run:|if:)", text, re.MULTILINE)
-    build = _steps(_jobs(text)["build"])
-    names = list(build)
+    jobs = _jobs(text)
+    build = _steps(jobs["checks"])
     gate = build["Check that the tag is signed and annotated"]
-    # It comes before the build, so a tag that fails it never reaches the upload.
-    assert names.index("Check that the tag is signed and annotated") < names.index(
-        "Build the wheel and the source package"
-    )
+    # It is in the job that the build needs, so a tag that fails it never reaches the upload.
+    assert re.search(r"^    needs: checks$", jobs["build"], re.MULTILINE)
     assert re.findall(r"^        if: (.+)$", gate, re.MULTILINE) == ["github.event_name == 'push'"]
     assert "GH_TOKEN: ${{ github.token }}" in gate
     for check in (
@@ -356,8 +363,8 @@ VERSION_CHECK = "uv run --locked python scripts/check_version_sync.py"
 
 
 def _check_the_version_gate(text: str) -> None:
-    """The version files gate runs once in build, for a tag and a dry run, before the build."""
-    build_job = _jobs(text)["build"]
+    """The version files gate runs once in checks, for a tag and a dry run, before the lint."""
+    build_job = _jobs(text)["checks"]
     # One step of that name, which a comment cannot hide.
     assert build_job.count(f"- name: {VERSION_GATE}\n") == 1
     assert len(re.findall(rf"^      - name: {VERSION_GATE}\n", build_job, re.MULTILINE)) == 1
@@ -369,7 +376,7 @@ def _check_the_version_gate(text: str) -> None:
     assert not re.search(r"^        if:", step, re.MULTILINE)
     assert "continue-on-error" not in step
     names = list(build)
-    assert names.index(VERSION_GATE) < names.index("Build the wheel and the source package")
+    assert names.index(VERSION_GATE) < names.index("Lint")
 
 
 def test_the_release_checks_the_version_files_before_the_build():
@@ -403,7 +410,7 @@ def _move_after_build(text: str) -> str:
     start = text.index(f"      - name: {VERSION_GATE}\n")
     end = text.index("      - name: ", start + 1)
     step, rest = text[start:end], text[:start] + text[end:]
-    after = rest.index("      - name: ", rest.index("      - name: Build the wheel") + 1)
+    after = rest.index("      - name: ", rest.index("      - name: Lint") + 1)
     return rest[:after] + step + rest[after:]
 
 
@@ -450,3 +457,116 @@ def test_the_docs_say_how_to_recover_after_the_upload():
     assert '"Re-run failed jobs"' in recovery and 'Do not choose "Re-run all jobs"' in recovery
     assert "PyPI refuses a file that it already holds" in recovery
     assert "has not yet been used in a real release of this repository" in recovery
+
+
+def test_the_build_job_installs_no_development_package_and_builds_last():
+    """The job that makes the files that PyPI gets installs only the build backend."""
+    jobs = _jobs(RELEASE.read_text(encoding="utf-8"))
+    build = jobs["build"]
+    for word in (
+        "--dev",
+        "--all-extras",
+        "--extra",
+        "--group",
+        "--all-groups",
+        "--with",
+        "uvx",
+        "uv run",
+        "uv pip",
+        "uv tool run",
+        "pip install",
+    ):
+        assert word not in build, word
+    # The build job has exactly these steps, and runs only these uv commands.
+    assert list(_steps(build)) == [
+        "Install uv",
+        "Set up Python",
+        "Install the build backend",
+        "Write the release notes",
+        "Build the wheel and the source package",
+        "Write SHA256SUMS",
+        "Keep the checked files",
+    ]
+    commands = [
+        line.strip().removeprefix("run: ")
+        for line in build.splitlines()
+        if re.match(r"(run: )?uv\s", line.strip())
+    ]
+    assert commands == [
+        "uv python install 3.14",
+        "uv sync --locked --only-group build --no-install-project",
+        "uv build --no-build-isolation --out-dir dist/packages",
+    ]
+    text = RELEASE.read_text(encoding="utf-8")
+    assert "uvx" not in text
+    assert len(re.findall(r"^          version: \d+\.\d+\.\d+$", text, re.MULTILINE)) == 3
+    assert "uv sync --locked --only-group build --no-install-project" in build
+    assert "uv build --no-build-isolation --out-dir dist/packages" in build
+    assert "enable-cache: false" in build and "enable-cache: true" not in build
+    assert re.search(r"^          version: \d+\.\d+\.\d+$", build, re.MULTILINE)
+    # Nothing runs after the build but the hashes and the upload.
+    after = list(_steps(build))
+    after = after[after.index("Build the wheel and the source package") + 1 :]
+    assert after == ["Write SHA256SUMS", "Keep the checked files"]
+    # The checks that install packages from PyPI run in a later job, on the checked files.
+    check_dist = _steps(jobs["check-dist"])
+    assert "sha256sum -c" in check_dist["Check the SHA-256 sums"]
+    assert "Install the wheel and run ahd" in check_dist
+    assert "Install the wheel and run ahd" not in _steps(build)
+
+
+def test_the_upload_jobs_check_the_hash_of_the_sums_file_from_the_build_job():
+    """A later job cannot replace both the files and SHA256SUMS in the artifact."""
+    jobs = _jobs(RELEASE.read_text(encoding="utf-8"))
+    assert re.search(
+        r"^    outputs:\n      sums_sha256: \$\{\{ steps\.sums\.outputs\.sums_sha256 \}\}$",
+        jobs["build"],
+        re.MULTILINE,
+    )
+    sums = _steps(jobs["build"])["Write SHA256SUMS"]
+    assert "id: sums" in sums and 'digest="$(sha256sum dist/SHA256SUMS' in sums
+    assert 'echo "sums_sha256=$digest" >> "$GITHUB_OUTPUT"' in sums
+    for name in ("publish", "github-release"):
+        job = _steps(jobs[name])
+        assert re.search(r"^    needs: \[build, .+\]$", jobs[name], re.MULTILINE), name
+        step = job["Check the SHA-256 sums"]
+        assert "SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}" in step, name
+        assert '"$(sha256sum dist/SHA256SUMS | cut -d \' \' -f 1)" != "$SUMS_SHA256"' in step
+
+
+def test_the_upload_jobs_need_build_and_check_every_file_against_the_sums():
+    jobs = _jobs(RELEASE.read_text(encoding="utf-8"))
+    for name in ("publish", "github-release"):
+        assert re.search(r"^    needs: \[(build, .+|.+, build)\]$", jobs[name], re.MULTILINE), name
+        step = _steps(jobs[name])["Check the SHA-256 sums"]
+        # An empty hash fails, and a file that SHA256SUMS does not list fails.
+        assert '[ -z "$SUMS_SHA256" ]' in step, name
+        assert "find dist/packages -mindepth 1 -printf '%P\\n' | LC_ALL=C sort" in step
+        assert 'if [ "$actual" != "$expected" ]; then' in step
+        assert step.index('!= "$SUMS_SHA256" ]') < step.index("sha256sum -c")
+        # Each failing check prints an error and ends the step.
+        assert "set -euo pipefail\n" in step, name
+        for condition in (
+            'if [ -z "$SUMS_SHA256" ]; then',
+            'if [ "$(sha256sum dist/SHA256SUMS | cut -d \' \' -f 1)" != "$SUMS_SHA256" ]; then',
+            'if [ "$actual" != "$expected" ]; then',
+        ):
+            assert _fails(step, condition), (name, condition)
+    notes = _steps(jobs["github-release"])["Check the SHA-256 sums"]
+    assert "notes_sha256: ${{ steps.sums.outputs.notes_sha256 }}" in jobs["build"]
+    assert "NOTES_SHA256: ${{ needs.build.outputs.notes_sha256 }}" in notes
+    assert '[ -z "$NOTES_SHA256" ]' in notes and "sha256sum dist/NOTES.md" in notes
+    assert _fails(
+        notes,
+        'if [ -z "$NOTES_SHA256" ] || '
+        '[ "$(sha256sum dist/NOTES.md | cut -d \' \' -f 1)" != "$NOTES_SHA256" ]; then',
+    )
+
+
+def test_the_jobs_that_run_development_packages_can_only_read_the_contents():
+    jobs = _jobs(RELEASE.read_text(encoding="utf-8"))
+    for name in ("checks", "check-dist", "build"):
+        assert re.search(r"^    permissions:\n      contents: read\n", jobs[name], re.MULTILINE), (
+            name
+        )
+        assert not re.search(r"^      [a-z-]+: write", jobs[name], re.MULTILINE)

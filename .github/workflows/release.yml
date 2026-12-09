@@ -3,22 +3,24 @@ name: release
 # Publishes aa-health-duckdb to PyPI, then creates the GitHub release. It works like the release
 # workflow of sdr-visualizer:
 #
-# 1. build: the version files, lint, tests, the tag, main and changelog checks, the build, a
-#    check of the README links, an install of the built wheel, and SHA-256 sums. It keeps the
-#    files as an artifact.
-# 2. publish: uploads the same files to PyPI. It runs in the "pypi" environment, which accepts
+# 1. checks: the tag, main, version, lint, test and changelog checks. It installs the
+#    development packages.
+# 2. build: installs only the build backend from uv.lock, builds the files, writes the SHA-256
+#    sums and keeps the files as an artifact. It runs nothing after the build.
+# 3. check-dist: checks the sums, the README links and an install of the built wheel.
+# 4. publish: uploads the same files to PyPI. It runs in the "pypi" environment, which accepts
 #    only v*.*.* tags. It does not wait for an approval, so the signed tag is the release
 #    decision.
-# 3. github-release: creates the GitHub release with the files, the sums and the changelog
+# 5. github-release: creates the GitHub release with the files, the sums and the changelog
 #    section as notes.
-# 4. verify: checks that PyPI and the GitHub release hold the built files, and that PyPI has an
+# 6. verify: checks that PyPI and the GitHub release hold the built files, and that PyPI has an
 #    attestation for each file.
 #
 # PyPI trusted publishing gives the upload a short-lived credential, so no PyPI token is stored.
 # PyPI trusts: owner=brian-a-au repository=aa-health-duckdb workflow=release.yml
 # environment=pypi. Keep the file name and the environment name, or PyPI rejects the upload.
 #
-# A pushed tag v*.*.* starts a release. "Run workflow" runs only the build job, as a dry run.
+# A pushed tag v*.*.* starts a release. "Run workflow" runs only the first three jobs, as a dry run.
 on:
   push:
     tags:
@@ -29,7 +31,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  checks:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -140,10 +142,41 @@ jobs:
             exit 1
           fi
 
+  # The files that PyPI gets come from this job. It installs only the build backend, from
+  # uv.lock, and does not use the cache that the other workflows write with development
+  # packages in it. It runs nothing after the build but the sums and the upload.
+  build:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The hash of SHA256SUMS. The jobs that upload files compare the file they get with it.
+    outputs:
+      sums_sha256: ${{ steps.sums.outputs.sums_sha256 }}
+      notes_sha256: ${{ steps.sums.outputs.notes_sha256 }}
+    env:
+      UV_PYTHON: "3.14"
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.6
+          enable-cache: false
+
+      - name: Set up Python
+        run: uv python install 3.14
+
+      - name: Install the build backend
+        run: uv sync --locked --only-group build --no-install-project
       # The release notes: the changelog section of the version in pyproject.toml.
       - name: Write the release notes
         run: |
-          uv run --locked python - <<'PYTHON'
+          python3 - <<'PYTHON'
           import re
           import tomllib
           from pathlib import Path
@@ -162,12 +195,62 @@ jobs:
           PYTHON
 
       - name: Build the wheel and the source package
-        run: uv build --out-dir dist/packages
+        run: uv build --no-build-isolation --out-dir dist/packages
+
+      - name: Write SHA256SUMS
+        id: sums
+        run: |
+          set -euo pipefail
+          cd dist/packages && sha256sum -- *.whl *.tar.gz > ../SHA256SUMS
+          cd ../..
+          digest="$(sha256sum dist/SHA256SUMS | cut -d ' ' -f 1)"
+          echo "sums_sha256=$digest" >> "$GITHUB_OUTPUT"
+          notes="$(sha256sum dist/NOTES.md | cut -d ' ' -f 1)"
+          echo "notes_sha256=$notes" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the checked files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dist
+          path: |
+            dist/packages/*.whl
+            dist/packages/*.tar.gz
+            dist/SHA256SUMS
+            dist/NOTES.md
+          if-no-files-found: error
+
+  # Checks the files of the build job. The install here takes packages from PyPI, so it runs
+  # apart from the build.
+  check-dist:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Fetch the built files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dist
+          path: dist
+
+      - name: Check the SHA-256 sums
+        run: cd dist/packages && sha256sum -c ../SHA256SUMS
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.6
+          enable-cache: false
 
       # PyPI shows the README outside the repository, so a relative link would point at pypi.org.
       - name: Check the README links in the package
         run: |
-          uv run --locked python - <<'PYTHON'
+          python3 - <<'PYTHON'
           import re
           import zipfile
           from email import policy
@@ -186,6 +269,9 @@ jobs:
           print("README links are absolute")
           PYTHON
 
+      - name: Set up Python
+        run: uv python install 3.14
+
       # Installs the built wheel in a new environment, as a user would, and runs the command.
       # check_wheel.py makes a database, lists its run, prints its alerts and writes its report
       # with the installed ahd. So the views, the template and the page files must be in the
@@ -197,7 +283,7 @@ jobs:
           uv pip install --python "$RUNNER_TEMP/try" dist/packages/*.whl
           "$RUNNER_TEMP/try/bin/ahd" --help
           # ahd --version prints the same version. The check reads it from the installed package with Python.
-          WANT="$(uv run --locked python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          WANT="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
           GOT="$("$RUNNER_TEMP/try/bin/python" -c 'from importlib.metadata import version; print(version("aa-health-duckdb"))')"
           if [ "$GOT" != "$WANT" ]; then
             echo "::error::The installed wheel has the version $GOT, not $WANT."
@@ -206,22 +292,8 @@ jobs:
           echo "The installed wheel has the version $GOT."
           "$RUNNER_TEMP/try/bin/python" -I scripts/check_wheel.py "$RUNNER_TEMP/check"
 
-      - name: Write SHA256SUMS
-        run: cd dist/packages && sha256sum -- *.whl *.tar.gz > ../SHA256SUMS
-
-      - name: Keep the checked files
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: dist
-          path: |
-            dist/packages/*.whl
-            dist/packages/*.tar.gz
-            dist/SHA256SUMS
-            dist/NOTES.md
-          if-no-files-found: error
-
   publish:
-    needs: build
+    needs: [build, check-dist]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -237,8 +309,29 @@ jobs:
           name: dist
           path: dist
 
+      # The sums file must be the one that the build job wrote, not one that a later job put in
+      # the artifact.
       - name: Check the SHA-256 sums
-        run: cd dist/packages && sha256sum -c ../SHA256SUMS
+        env:
+          SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SUMS_SHA256" ]; then
+            echo "::error::The build job gave no hash for SHA256SUMS."
+            exit 1
+          fi
+          if [ "$(sha256sum dist/SHA256SUMS | cut -d ' ' -f 1)" != "$SUMS_SHA256" ]; then
+            echo "::error::SHA256SUMS is not the file that the build job wrote."
+            exit 1
+          fi
+          # Every file that goes out must be one that SHA256SUMS lists.
+          actual="$(find dist/packages -mindepth 1 -printf '%P\n' | LC_ALL=C sort)"
+          expected="$(sed -E 's/^[0-9a-f]{64} [ *]//' dist/SHA256SUMS | LC_ALL=C sort)"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::dist/packages does not match the files that SHA256SUMS lists."
+            exit 1
+          fi
+          cd dist/packages && sha256sum -c ../SHA256SUMS
 
       # Pinned by commit because this job can publish.
       - name: Upload to PyPI
@@ -247,7 +340,7 @@ jobs:
           packages-dir: dist/packages/
 
   github-release:
-    needs: publish
+    needs: [build, publish]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -259,8 +352,35 @@ jobs:
           name: dist
           path: dist
 
+      # The sums file must be the one that the build job wrote, not one that a later job put in
+      # the artifact.
       - name: Check the SHA-256 sums
-        run: cd dist/packages && sha256sum -c ../SHA256SUMS
+        env:
+          SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}
+          NOTES_SHA256: ${{ needs.build.outputs.notes_sha256 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SUMS_SHA256" ]; then
+            echo "::error::The build job gave no hash for SHA256SUMS."
+            exit 1
+          fi
+          if [ "$(sha256sum dist/SHA256SUMS | cut -d ' ' -f 1)" != "$SUMS_SHA256" ]; then
+            echo "::error::SHA256SUMS is not the file that the build job wrote."
+            exit 1
+          fi
+          # Every file that goes out must be one that SHA256SUMS lists.
+          actual="$(find dist/packages -mindepth 1 -printf '%P\n' | LC_ALL=C sort)"
+          expected="$(sed -E 's/^[0-9a-f]{64} [ *]//' dist/SHA256SUMS | LC_ALL=C sort)"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::dist/packages does not match the files that SHA256SUMS lists."
+            exit 1
+          fi
+          # The release notes are not in SHA256SUMS, so the build job vouches for them.
+          if [ -z "$NOTES_SHA256" ] || [ "$(sha256sum dist/NOTES.md | cut -d ' ' -f 1)" != "$NOTES_SHA256" ]; then
+            echo "::error::dist/NOTES.md is not the file that the build job wrote."
+            exit 1
+          fi
+          cd dist/packages && sha256sum -c ../SHA256SUMS
 
       - name: Create the GitHub release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
