@@ -63,10 +63,15 @@ def test_codeql_scans_python_javascript_and_the_workflows():
 
 
 def test_no_workflow_merges_a_dependabot_update_by_itself():
-    for path in (ROOT / ".github" / "workflows").glob("*.yml"):
+    # Task 8 adds a reviewed workflow_run workflow that merges through a shared script. It calls
+    # the script and not `gh pr merge` in its YAML, so these checks stay true then.
+    folder = ROOT / ".github" / "workflows"
+    paths = sorted([*folder.glob("*.yml"), *folder.glob("*.yaml")])
+    assert paths, "no workflow file found"
+    for path in paths:
         text = path.read_text(encoding="utf-8")
-        assert "gh pr merge" not in text, path.name
-        assert "--auto" not in text, path.name
+        for banned in ("gh pr merge", "--auto", "enablePullRequestAutoMerge"):
+            assert banned not in text, f"{path.name} holds {banned}"
 
 
 def test_the_release_workflow_checks_the_package_data_of_the_wheel():
