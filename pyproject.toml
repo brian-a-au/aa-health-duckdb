@@ -44,6 +44,8 @@ Changelog = "https://github.com/brian-a-au/aa-health-duckdb/blob/main/CHANGELOG.
 ahd = "ahd.cli:main"
 
 [dependency-groups]
+# Only the release build installs this group. It holds the build backend and nothing else.
+build = ["hatchling"]
 dev = [
     "mypy>=2.4.1",
     "pytest",

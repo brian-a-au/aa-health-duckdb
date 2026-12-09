@@ -4,6 +4,10 @@ This file lists the changes in each release. The version numbers follow [Semanti
 
 ## Unreleased
 
+**Changes to the release**
+
+- The release workflow builds the package in a job that installs no development package. It installs only `hatchling` from `uv.lock`, with the new `build` dependency group, and builds with `uv build --no-build-isolation`. Lint and tests run in an earlier job. The check of the README links and the install of the built wheel run in a later job, after the SHA-256 sums are checked. The files in the package do not change.
+
 **For contributors**
 
 - The workflow that turned on auto-merge for Dependabot pull requests with minor or patch updates is gone, because it merged them with no review. Every Dependabot pull request now waits for the maintainer to merge it.
