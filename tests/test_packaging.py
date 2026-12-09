@@ -63,8 +63,9 @@ def test_codeql_scans_python_javascript_and_the_workflows():
 
 
 def test_no_workflow_merges_a_dependabot_update_by_itself():
-    # Task 8 adds a reviewed workflow_run workflow that merges through a shared script. It calls
-    # the script and not `gh pr merge` in its YAML, so these checks stay true then.
+    # A later reviewed workflow_run workflow will merge through a shared script, not through
+    # `gh pr merge` in its YAML. The pull request that adds it must replace this test with
+    # checks of that workflow.
     folder = ROOT / ".github" / "workflows"
     paths = sorted([*folder.glob("*.yml"), *folder.glob("*.yaml")])
     assert paths, "no workflow file found"
