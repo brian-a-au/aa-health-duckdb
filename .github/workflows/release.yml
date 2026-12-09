@@ -152,6 +152,7 @@ jobs:
     # The hash of SHA256SUMS. The jobs that upload files compare the file they get with it.
     outputs:
       sums_sha256: ${{ steps.sums.outputs.sums_sha256 }}
+      notes_sha256: ${{ steps.sums.outputs.notes_sha256 }}
     env:
       UV_PYTHON: "3.14"
     permissions:
@@ -204,6 +205,8 @@ jobs:
           cd ../..
           digest="$(sha256sum dist/SHA256SUMS | cut -d ' ' -f 1)"
           echo "sums_sha256=$digest" >> "$GITHUB_OUTPUT"
+          notes="$(sha256sum dist/NOTES.md | cut -d ' ' -f 1)"
+          echo "notes_sha256=$notes" >> "$GITHUB_OUTPUT"
 
       - name: Keep the checked files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -322,7 +325,12 @@ jobs:
             exit 1
           fi
           # Every file that goes out must be one that SHA256SUMS lists.
-          diff <(ls dist/packages) <(sed 's/^[0-9a-f]* [ *]//' dist/SHA256SUMS | sort)
+          actual="$(find dist/packages -mindepth 1 -printf '%P\n' | LC_ALL=C sort)"
+          expected="$(sed -E 's/^[0-9a-f]{64} [ *]//' dist/SHA256SUMS | LC_ALL=C sort)"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::dist/packages does not match the files that SHA256SUMS lists."
+            exit 1
+          fi
           cd dist/packages && sha256sum -c ../SHA256SUMS
 
       # Pinned by commit because this job can publish.
@@ -349,6 +357,7 @@ jobs:
       - name: Check the SHA-256 sums
         env:
           SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}
+          NOTES_SHA256: ${{ needs.build.outputs.notes_sha256 }}
         run: |
           set -euo pipefail
           if [ -z "$SUMS_SHA256" ]; then
@@ -360,7 +369,17 @@ jobs:
             exit 1
           fi
           # Every file that goes out must be one that SHA256SUMS lists.
-          diff <(ls dist/packages) <(sed 's/^[0-9a-f]* [ *]//' dist/SHA256SUMS | sort)
+          actual="$(find dist/packages -mindepth 1 -printf '%P\n' | LC_ALL=C sort)"
+          expected="$(sed -E 's/^[0-9a-f]{64} [ *]//' dist/SHA256SUMS | LC_ALL=C sort)"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::dist/packages does not match the files that SHA256SUMS lists."
+            exit 1
+          fi
+          # The release notes are not in SHA256SUMS, so the build job vouches for them.
+          if [ -z "$NOTES_SHA256" ] || [ "$(sha256sum dist/NOTES.md | cut -d ' ' -f 1)" != "$NOTES_SHA256" ]; then
+            echo "::error::dist/NOTES.md is not the file that the build job wrote."
+            exit 1
+          fi
           cd dist/packages && sha256sum -c ../SHA256SUMS
 
       - name: Create the GitHub release

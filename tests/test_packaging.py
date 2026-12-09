@@ -463,8 +463,11 @@ def test_the_build_job_installs_no_development_package_and_builds_last():
     """The job that makes the files that PyPI gets installs only the build backend."""
     jobs = _jobs(RELEASE.read_text(encoding="utf-8"))
     build = jobs["build"]
-    for word in ("--dev", "--all-extras", "--extra", "uvx"):
+    for word in ("--dev", "--all-extras", "--extra", "uvx", "uv run"):
         assert word not in build, word
+    text = RELEASE.read_text(encoding="utf-8")
+    assert "uvx" not in text
+    assert len(re.findall(r"^          version: \d+\.\d+\.\d+$", text, re.MULTILINE)) == 3
     assert "uv sync --locked --only-group build --no-install-project" in build
     assert "uv build --no-build-isolation --out-dir dist/packages" in build
     assert "enable-cache: false" in build and "enable-cache: true" not in build
@@ -497,7 +500,6 @@ def test_the_upload_jobs_check_the_hash_of_the_sums_file_from_the_build_job():
         step = job["Check the SHA-256 sums"]
         assert "SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}" in step, name
         assert '"$(sha256sum dist/SHA256SUMS | cut -d \' \' -f 1)" != "$SUMS_SHA256"' in step
-        assert step.index('SUMS_SHA256" ]') < step.index("sha256sum -c")
 
 
 def test_the_upload_jobs_need_build_and_check_every_file_against_the_sums():
@@ -507,9 +509,13 @@ def test_the_upload_jobs_need_build_and_check_every_file_against_the_sums():
         step = _steps(jobs[name])["Check the SHA-256 sums"]
         # An empty hash fails, and a file that SHA256SUMS does not list fails.
         assert '[ -z "$SUMS_SHA256" ]' in step, name
-        assert (
-            "diff <(ls dist/packages) <(sed 's/^[0-9a-f]* [ *]//' dist/SHA256SUMS | sort)" in step
-        )
+        assert "find dist/packages -mindepth 1 -printf '%P\\n' | LC_ALL=C sort" in step
+        assert 'if [ "$actual" != "$expected" ]; then' in step
+        assert step.index('!= "$SUMS_SHA256" ]') < step.index("sha256sum -c")
+    notes = _steps(jobs["github-release"])["Check the SHA-256 sums"]
+    assert "notes_sha256: ${{ steps.sums.outputs.notes_sha256 }}" in jobs["build"]
+    assert "NOTES_SHA256: ${{ needs.build.outputs.notes_sha256 }}" in notes
+    assert '[ -z "$NOTES_SHA256" ]' in notes and "sha256sum dist/NOTES.md" in notes
 
 
 def test_the_jobs_that_run_development_packages_can_only_read_the_contents():
@@ -518,4 +524,4 @@ def test_the_jobs_that_run_development_packages_can_only_read_the_contents():
         assert re.search(r"^    permissions:\n      contents: read\n", jobs[name], re.MULTILINE), (
             name
         )
-        assert not re.search(r"^      (id-token|actions|contents): write", jobs[name], re.MULTILINE)
+        assert not re.search(r"^      [a-z-]+: write", jobs[name], re.MULTILINE)
