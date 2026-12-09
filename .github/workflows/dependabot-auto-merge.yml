@@ -1,0 +1,84 @@
+name: dependabot-auto-merge
+
+on:
+  workflow_run:
+    # Every workflow that produces a required check, and dependabot-policy.
+    workflows: [dependabot-policy, dependency-review, lint, tests, codeql]
+    types: [completed]
+    branches: ["dependabot/uv/**"]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Number of an existing pull request to review again
+        required: true
+        type: number
+
+permissions:
+  contents: read
+
+jobs:
+  review-and-merge:
+    # Concurrency is on the job, not on the workflow. A setting on the workflow lets a run
+    # for another workflow cancel a run that waits to merge.
+    concurrency:
+      group: dependabot-auto-merge-${{ github.event.workflow_run.head_branch || inputs.pr }}
+      cancel-in-progress: false
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       startsWith(github.event.workflow_run.head_branch, 'dependabot/uv/') &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The standard sets these four permissions. A repo whose required check is a commit
+    # status, not a check run, also needs read access to statuses.
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+      actions: read
+    steps:
+      # A workflow_run workflow loads from main. No code of the pull request runs here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.6
+          enable-cache: false
+      - name: Review the pull request again and merge it only when every required check passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr }}
+        shell: bash
+        run: |
+          args=(
+            --repo "${{ github.repository }}"
+            --package "aa-health-duckdb"
+            --trusted "ruff"
+            --trusted "pytest"
+            --trusted "pytest-cov"
+            --trusted "pytest-xdist"
+            --trusted "mypy"
+            --required-check "lint"
+            --required-check "actionlint"
+            --required-check "lockfile"
+            --required-check "test (ubuntu-latest, 3.12)"
+            --required-check "test (ubuntu-latest, 3.13)"
+            --required-check "test (ubuntu-latest, 3.14)"
+            --required-check "test (windows-latest, 3.14)"
+            --required-check "test (macos-latest, 3.14)"
+            --required-check "analyze (python, none)"
+            --required-check "analyze (javascript-typescript, none)"
+            --required-check "analyze (actions, none)"
+            --required-check "dependabot-policy"
+            --required-check "dependency-review"
+            --apply
+          )
+          # A dispatch run names the pull request. A workflow_run run finds it from the event.
+          if [[ -n "$PR_NUMBER" ]]; then
+            args+=(--pr "$PR_NUMBER")
+          fi
+          uv run --no-project --python 3.14 python scripts/dependabot_review.py "${args[@]}"

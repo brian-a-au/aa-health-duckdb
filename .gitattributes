@@ -1,3 +1,7 @@
 # The copied cases keep their line endings on every system, so that the checksums in
 # SOURCE.json hold on Windows too.
 tests/standard_cases/*.json text eol=lf
+# The copy of the shared review script and its record keep LF on every system, so that the
+# hash test holds on Windows too.
+scripts/dependabot_review.py text eol=lf
+scripts/dependabot_review.SOURCE.json text eol=lf

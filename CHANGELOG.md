@@ -10,7 +10,8 @@ This file lists the changes in each release. The version numbers follow [Semanti
 
 **For contributors**
 
-- The workflow that turned on auto-merge for Dependabot pull requests with minor or patch updates is gone, because it merged them with no review. Every Dependabot pull request now waits for the maintainer to merge it.
+- The workflow that turned on auto-merge for Dependabot pull requests with minor or patch updates is gone, because it merged them with no review. The new `dependabot-auto-merge` workflow below replaces it.
+- Dependabot now follows the shared Dependabot standard, version 1. The updates of the trusted tools (`ruff`, `pytest`, `pytest-cov`, `pytest-xdist` and `mypy`) come in one group, and every other update comes in its own group. A new workflow, `dependabot-policy`, reviews each Dependabot pull request. A second workflow, `dependabot-auto-merge`, merges an update of the trusted tools only when a script from `main` finds that the update changes nothing but those tools, that each file matches PyPI and is at least 3 days old, and that every required check passed. The maintainer still merges every other update. Updates wait 4 days (Python) or 7 days (actions) after a release.
 
 ## 0.2.1 (2026-12-08)
 

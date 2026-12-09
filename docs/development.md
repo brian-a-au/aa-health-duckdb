@@ -53,6 +53,7 @@ A run fails if branch coverage drops below 95 percent.
 - the tests on Linux with Python 3.12, 3.13 and 3.14, and on Windows and macOS with Python 3.14
 - lint with the type check, actionlint and the lockfile check
 - the 3 CodeQL jobs
+- `dependabot-policy` and `dependency-review`, which run on every pull request
 
 Squash the commits of a pull request into one commit on `main`, e.g., `gh pr merge --squash`.
 
@@ -64,7 +65,11 @@ Dependabot keeps the dependencies up to date. `.github/dependabot.yml` sets it u
 - The minor and patch updates of each kind come in one pull request. Each major update comes in its own pull request.
 - It also opens a pull request soon after GitHub learns of a security problem in a dependency. Its alerts are under Security, Dependabot on GitHub.
 
-These pull requests run the same checks as any other. No workflow merges them. Review each one yourself, and squash it into one commit on `main` when its checks pass.
+These pull requests run the same checks as any other. For a Dependabot pull request, the `dependabot-policy` check also reviews who made each commit and what changed in `uv.lock`. The shared script `scripts/dependabot_review.py` reviews them. It is a copy of the script in bau-claude-skills, and `tests/test_packaging.py` checks its hash against `scripts/dependabot_review.SOURCE.json`. Do not edit it here.
+
+- The `dependabot-auto-merge` workflow runs after the checks of a Dependabot pull request. It merges the pull request only when the update changes nothing but the trusted tools `ruff`, `pytest`, `pytest-cov`, `pytest-xdist` and `mypy`. This is the `dev-minor-and-patch` group, or a security update of one of these tools. The script decides by the names of the packages, not by the group. It also checks that each file matches PyPI, each release is at least 3 days old and every required check passed.
+- Review and merge every other pull request yourself, and squash it into one commit on `main` when its checks pass.
+- Keep the names of the trusted tools the same in `.github/dependabot.yml` and in both workflows.
 
 ## Check a change against Adobe
 
